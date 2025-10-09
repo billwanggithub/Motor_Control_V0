@@ -68,24 +68,26 @@
         
         .status-box {
             display: flex;
-            flex-direction: column;
+            flex-direction: row;
             align-items: center;
-            min-width: 150px;
+            gap: 8px;
+            min-width: 200px;
+        }
+        
+        .status-box .status-label {
+            font-size: 0.95em;
+            color: #2c3e50;
+            font-weight: 600;
+            white-space: nowrap;
         }
         
         .status-box .status-value {
             display: flex;
             align-items: center;
-            font-size: 1.1em;
-            font-weight: 600;
-            margin-bottom: 5px;
-            color: #2c3e50;
-        }
-        
-        .status-box .status-label {
-            font-size: 0.9em;
-            color: #7f8c8d;
+            font-size: 0.95em;
             font-weight: 500;
+            color: #2c3e50;
+            gap: 5px;
         }
         
         .rpm-display {
@@ -456,10 +458,12 @@
             .status-group {
                 flex-direction: column;
                 gap: 15px;
+                align-items: stretch;
             }
             
             .status-box {
-                min-width: 100px;
+                min-width: auto;
+                width: 100%;
             }
         }
     </style>
@@ -475,19 +479,19 @@
             <!-- Status Group for BLE and WiFi -->
             <div class="status-group">
                 <div class="status-box">
+                    <div class="status-label">WiFi</div>
                     <div class="status-value">
-                        <span class="connection-status disconnected" id="bleStatus"></span>
-                        <span id="bleText">Disconnected</span>
+                        <span class="connection-status disconnected" id="wifiStatusHeader"></span>
+                        <span id="wifiIpHeader">Not Connected</span>
                     </div>
-                    <div class="status-label">BLE Status</div>
                 </div>
                 
                 <div class="status-box">
+                    <div class="status-label">BLE</div>
                     <div class="status-value">
-                        <span class="connection-status disconnected" id="wifiStatusHeader"></span>
-                        <span id="wifiTextHeader">Disconnected</span>
+                        <span class="connection-status disconnected" id="bleStatus"></span>
+                        <span id="bleDeviceName">---</span>
                     </div>
-                    <div class="status-label">WiFi Status</div>
                 </div>
             </div>
         </div>
@@ -625,6 +629,7 @@
                         <span id="wifiText">Disconnected</span>
                     </div>
                     <div class="status-label">WiFi Status</div>
+                    <div id="wifiIp" style="font-size: 0.85em; margin-top: 5px; opacity: 0.9;"></div>
                 </div>
                 <div class="status-item">
                     <div class="status-value" id="statusHeap">0 KB</div>
@@ -696,11 +701,10 @@
             statusPoles: document.getElementById('statusPoles'),
             statusUptime: document.getElementById('statusUptime'),
             wifiStatus: document.getElementById('wifiStatus'),
-            wifiText: document.getElementById('wifiText'),
             wifiStatusHeader: document.getElementById('wifiStatusHeader'),
-            wifiTextHeader: document.getElementById('wifiTextHeader'),
+            wifiIpHeader: document.getElementById('wifiIpHeader'),
             bleStatus: document.getElementById('bleStatus'),
-            bleText: document.getElementById('bleText'),
+            bleDeviceName: document.getElementById('bleDeviceName'),
             statusHeap: document.getElementById('statusHeap'),
             pageTitle: document.getElementById('pageTitle'),
             pageSubtitle: document.getElementById('pageSubtitle'),
@@ -890,23 +894,31 @@
                 // Update WiFi status
                 if (data.wifiConnected) {
                     elements.wifiStatus.className = 'connection-status connected';
-                    elements.wifiText.textContent = 'Connected';
                     elements.wifiStatusHeader.className = 'connection-status connected';
-                    elements.wifiTextHeader.textContent = 'Connected';
+                    
+                    // Display IP address
+                    const ipAddress = data.wifiIP || 'Connected';
+                    elements.wifiIpHeader.textContent = ipAddress;
                 } else {
                     elements.wifiStatus.className = 'connection-status disconnected';
-                    elements.wifiText.textContent = 'Disconnected';
                     elements.wifiStatusHeader.className = 'connection-status disconnected';
-                    elements.wifiTextHeader.textContent = 'Disconnected';
+                    
+                    // Show not connected
+                    elements.wifiIpHeader.textContent = 'Not Connected';
                 }
                 
                 // Update BLE status
                 if (data.bleConnected) {
                     elements.bleStatus.className = 'connection-status connected';
-                    elements.bleText.textContent = 'Connected';
                 } else {
                     elements.bleStatus.className = 'connection-status disconnected';
-                    elements.bleText.textContent = 'Disconnected';
+                }
+                
+                // Update BLE device name
+                if (data.bleDeviceName) {
+                    elements.bleDeviceName.textContent = data.bleDeviceName;
+                } else {
+                    elements.bleDeviceName.textContent = '---';
                 }
                 
                 // Update page title and subtitle

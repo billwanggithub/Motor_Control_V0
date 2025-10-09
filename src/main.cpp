@@ -518,7 +518,7 @@ void setupWebServer() {
         
         bool changed = false;
         
-        if (doc.containsKey("title")) {
+        if (doc["title"].is<String>()) {
             String newTitle = doc["title"].as<String>();
             if (newTitle.length() > 0 && newTitle.length() <= 50) {
                 motorSettings.title = newTitle;
@@ -526,7 +526,7 @@ void setupWebServer() {
             }
         }
         
-        if (doc.containsKey("subtitle")) {
+        if (doc["subtitle"].is<String>()) {
             String newSubtitle = doc["subtitle"].as<String>();
             if (newSubtitle.length() > 0 && newSubtitle.length() <= 50) {
                 motorSettings.subtitle = newSubtitle;
@@ -534,7 +534,7 @@ void setupWebServer() {
             }
         }
         
-        if (doc.containsKey("bleDeviceName")) {
+        if (doc["bleDeviceName"].is<String>()) {
             String newBleDeviceName = doc["bleDeviceName"].as<String>();
             if (newBleDeviceName.length() > 0 && newBleDeviceName.length() <= 30) {
                 motorSettings.bleDeviceName = newBleDeviceName;
@@ -795,6 +795,7 @@ String getSystemStatus() {
     doc["rpm"] = currentRPM;
     doc["uptime"] = getSystemUptime();
     doc["wifiConnected"] = wifiConnected;
+    doc["wifiIP"] = WiFi.localIP().toString();
     doc["bleConnected"] = bleProvisioning.isDeviceConnected();
     doc["freeHeap"] = ESP.getFreeHeap();
     doc["title"] = motorSettings.title;

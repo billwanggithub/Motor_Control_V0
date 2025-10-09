@@ -42,6 +42,7 @@ public:
     BLEProvisioningState getState() { return currentState; }
     bool isCredentialsReceived() { return currentState >= BLE_CREDENTIALS_RECEIVED; }
     bool isProvisioningComplete() { return currentState == BLE_PROVISIONING_COMPLETE; }
+    bool isDeviceConnected() { return deviceConnected; }
     
     // WiFi credentials
     String getSSID() { return wifiSSID; }

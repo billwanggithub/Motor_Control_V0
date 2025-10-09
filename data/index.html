@@ -30,38 +30,62 @@
         }
         
         .header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
+            text-align: center;
             margin-bottom: 30px;
             padding-bottom: 20px;
             border-bottom: 2px solid #e0e0e0;
         }
         
         .header-content {
-            text-align: center;
-            flex: 1;
-        }
-        
-        .wifi-status-header {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            min-width: 120px;
+            margin-bottom: 0;
         }
         
         .title {
-            font-size: 2.5em;
+            font-size: 3em;
             font-weight: bold;
             color: #2c3e50;
-            margin-bottom: 10px;
+            margin-bottom: 5px;
             text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.1);
         }
         
         .subtitle {
-            font-size: 1.2em;
+            font-size: 1.5em;
             color: #7f8c8d;
             font-weight: 300;
+            margin-bottom: 20px;
+        }
+        
+        .status-group {
+            display: flex;
+            justify-content: center;
+            gap: 40px;
+            margin-top: 15px;
+            padding: 15px;
+            background: rgba(236, 240, 241, 0.5);
+            border-radius: 10px;
+            border: 1px solid #e0e0e0;
+        }
+        
+        .status-box {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-width: 150px;
+        }
+        
+        .status-box .status-value {
+            display: flex;
+            align-items: center;
+            font-size: 1.1em;
+            font-weight: 600;
+            margin-bottom: 5px;
+            color: #2c3e50;
+        }
+        
+        .status-box .status-label {
+            font-size: 0.9em;
+            color: #7f8c8d;
+            font-weight: 500;
         }
         
         .rpm-display {
@@ -401,6 +425,23 @@
             .status-grid {
                 grid-template-columns: 1fr;
             }
+            
+            .title {
+                font-size: 2em;
+            }
+            
+            .subtitle {
+                font-size: 1.2em;
+            }
+            
+            .status-group {
+                flex-direction: column;
+                gap: 15px;
+            }
+            
+            .status-box {
+                min-width: 100px;
+            }
         }
     </style>
 </head>
@@ -411,12 +452,24 @@
                 <h1 class="title" id="pageTitle">ESP32 Motor Control</h1>
                 <p class="subtitle" id="pageSubtitle">PWM & RPM Monitor</p>
             </div>
-            <div class="wifi-status-header">
-                <div class="status-value">
-                    <span class="connection-status disconnected" id="wifiStatusHeader"></span>
-                    <span id="wifiTextHeader">Disconnected</span>
+            
+            <!-- Status Group for BLE and WiFi -->
+            <div class="status-group">
+                <div class="status-box">
+                    <div class="status-value">
+                        <span class="connection-status disconnected" id="bleStatus"></span>
+                        <span id="bleText">Disconnected</span>
+                    </div>
+                    <div class="status-label">BLE Status</div>
                 </div>
-                <div class="status-label" style="font-size: 0.9em; color: #7f8c8d;">WiFi Status</div>
+                
+                <div class="status-box">
+                    <div class="status-value">
+                        <span class="connection-status disconnected" id="wifiStatusHeader"></span>
+                        <span id="wifiTextHeader">Disconnected</span>
+                    </div>
+                    <div class="status-label">WiFi Status</div>
+                </div>
             </div>
         </div>
         
@@ -627,6 +680,8 @@
             wifiText: document.getElementById('wifiText'),
             wifiStatusHeader: document.getElementById('wifiStatusHeader'),
             wifiTextHeader: document.getElementById('wifiTextHeader'),
+            bleStatus: document.getElementById('bleStatus'),
+            bleText: document.getElementById('bleText'),
             statusHeap: document.getElementById('statusHeap'),
             pageTitle: document.getElementById('pageTitle'),
             pageSubtitle: document.getElementById('pageSubtitle'),
@@ -824,6 +879,15 @@
                     elements.wifiText.textContent = 'Disconnected';
                     elements.wifiStatusHeader.className = 'connection-status disconnected';
                     elements.wifiTextHeader.textContent = 'Disconnected';
+                }
+                
+                // Update BLE status
+                if (data.bleConnected) {
+                    elements.bleStatus.className = 'connection-status connected';
+                    elements.bleText.textContent = 'Connected';
+                } else {
+                    elements.bleStatus.className = 'connection-status disconnected';
+                    elements.bleText.textContent = 'Disconnected';
                 }
                 
                 // Update page title and subtitle

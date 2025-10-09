@@ -86,6 +86,7 @@ SystemState currentSystemState = SYSTEM_BLE_PROVISIONING;
 // Timers
 unsigned long lastRPMUpdate = 0;
 unsigned long lastStatusUpdate = 0;
+unsigned long lastDebugPrint = 0;
 
 void setup() {
     Serial.begin(115200);
@@ -155,8 +156,25 @@ void loop() {
             
         case SYSTEM_WIFI_CONNECTED:
         case SYSTEM_RUNNING:
+            // Continue processing BLE until it's fully complete (if in WIFI_CONNECTED state)
+            if (currentSystemState == SYSTEM_WIFI_CONNECTED && !bleProvisioning.isProvisioningComplete()) {
+                bleProvisioning.loop();
+            }
+            
             // Handle web server requests
             server.handleClient();
+            
+            // Debug print every 10 seconds in WIFI_CONNECTED state
+            if (currentSystemState == SYSTEM_WIFI_CONNECTED && currentTime - lastDebugPrint >= 10000) {
+                Serial.printf("📊 State: WIFI_CONNECTED | Web Server: Running | IP: %s\n", WiFi.localIP().toString().c_str());
+                lastDebugPrint = currentTime;
+            }
+            
+            // Debug print every 30 seconds in RUNNING state
+            if (currentSystemState == SYSTEM_RUNNING && currentTime - lastDebugPrint >= 30000) {
+                Serial.printf("✅ State: RUNNING | RPM: %.1f | Web Server: Active\n", currentRPM);
+                lastDebugPrint = currentTime;
+            }
             
             // Update RPM reading every 100ms
             if (currentTime - lastRPMUpdate >= RPM_UPDATE_INTERVAL) {
@@ -230,7 +248,11 @@ void setupWiFiFromBLE(String ssid, String password) {
         // Notify BLE of successful connection
         bleProvisioning.setConnectionStatus(true);
         
+        // Setup and start web server
+        Serial.println("🌐 Setting up web server...");
         setupWebServer();
+        Serial.println("✅ Web server is now running!");
+        Serial.printf("🌐 Access dashboard at: http://%s\n", WiFi.localIP().toString().c_str());
         
         Serial.println("\n🎉 Motor Control System Ready!");
         Serial.println("📱 BLE will transition to web dashboard mode shortly");
@@ -247,12 +269,16 @@ void setupWiFiFromBLE(String ssid, String password) {
 
 void onBLEProvisioningComplete() {
     Serial.println("🔵 BLE Provisioning complete - transitioning to WiFi mode");
+    Serial.printf("📊 Current System State: WIFI_CONNECTED -> RUNNING\n");
     
     // Stop BLE to free resources
+    Serial.println("🔵 Stopping BLE services...");
     bleProvisioning.end();
+    Serial.println("✅ BLE stopped successfully");
     
     currentSystemState = SYSTEM_RUNNING;
     Serial.println("✅ System fully operational - BLE disabled, WiFi active");
+    Serial.printf("🌐 Web server accessible at: http://%s\n", WiFi.localIP().toString().c_str());
 }
 
 void setupPreferences() {
@@ -769,6 +795,7 @@ String getSystemStatus() {
     doc["rpm"] = currentRPM;
     doc["uptime"] = getSystemUptime();
     doc["wifiConnected"] = wifiConnected;
+    doc["bleConnected"] = bleProvisioning.isDeviceConnected();
     doc["freeHeap"] = ESP.getFreeHeap();
     doc["title"] = motorSettings.title;
     doc["subtitle"] = motorSettings.subtitle;

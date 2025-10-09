@@ -44,6 +44,11 @@ ESP32-WROOM-32
 
 ### Core Components
 - **PWM Generation**: LEDC peripheral with adaptive resolution
+- **PWM Duty Implementation**: 
+  - 0% duty: GPIO set to constant LOW
+  - 100% duty: GPIO set to constant HIGH (true 100% output)
+  - 1-99% duty: LEDC hardware PWM with calculated duty value
+  - Resolution: 10-bit (1024 steps) with frequency-adaptive scaling
 - **RPM Measurement**: Hardware pulse counter (PCNT) with interrupt handling
 - **BLE Provisioning**: Custom service for WiFi credential setup
 - **Web Interface**: Single-page application with REST API backend

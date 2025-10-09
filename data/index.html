@@ -207,6 +207,25 @@
             margin-bottom: 15px;
         }
         
+        .step-size-group {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 10px;
+            margin-left: 15px;
+            margin-bottom: 0;
+        }
+        
+        .step-size-group .control-label {
+            margin-bottom: 0;
+            white-space: nowrap;
+        }
+        
+        .step-size-group .select-dropdown {
+            width: auto;
+            min-width: 100px;
+        }
+        
         .slider {
             flex: 1;
             height: 8px;
@@ -507,7 +526,7 @@
                     <div class="input-group">
                         <label class="control-label">Duty Cycle (%)</label>
                         <input type="number" class="number-input" id="dutyInput" min="0" max="100" value="0" step="0.1">
-                        <div class="input-group" style="margin-left: 15px;">
+                        <div class="step-size-group">
                             <label class="control-label">Step Size</label>
                             <select class="select-dropdown" id="dutyStepSelect">
                                 <option value="0.1">0.1%</option>
@@ -558,7 +577,7 @@
                     <div class="input-group">
                         <label class="control-label">Frequency (Hz)</label>
                         <input type="number" class="number-input" id="freqInput" min="10" max="500000" value="10000">
-                        <div class="input-group" style="margin-left: 15px;">
+                        <div class="step-size-group">
                             <label class="control-label">Step Size</label>
                             <select class="select-dropdown" id="freqStepSelect">
                                 <option value="1">1 Hz</option>

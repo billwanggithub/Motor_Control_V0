@@ -77,7 +77,7 @@ The web interface shall provide a comprehensive motor control dashboard with the
 ### Pole Pairs
 
 * a combobox is to select the pole pairs. The items are 1~12
-* positioned on right of RPM display
+* positioned below RPM display
 
 ### PWM Frequency Control
 

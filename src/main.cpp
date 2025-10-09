@@ -448,6 +448,25 @@ void setupWebServer() {
         server.send(200, "application/json", response);
     });
     
+    // API: Set Pole Pairs
+    server.on("/api/pole-pairs", HTTP_POST, []() {
+        server.sendHeader("Access-Control-Allow-Origin", "*");
+        server.sendHeader("Content-Type", "application/json");
+        
+        if (server.hasArg("polePairs")) {
+            uint8_t polePairs = server.arg("polePairs").toInt();
+            if (polePairs >= 1 && polePairs <= 12) {
+                motorSettings.polePairs = polePairs;
+                Serial.printf("Pole pairs set to: %d\n", polePairs);
+                server.send(200, "application/json", "{\"status\":\"OK\",\"message\":\"Pole pairs updated\"}");
+            } else {
+                server.send(400, "application/json", "{\"status\":\"ERROR\",\"message\":\"Invalid pole pairs range (1-12)\"}");
+            }
+        } else {
+            server.send(400, "application/json", "{\"status\":\"ERROR\",\"message\":\"Missing polePairs parameter\"}");
+        }
+    });
+    
     // API: Configure custom strings (GET)
     server.on("/api/config", HTTP_GET, []() {
         server.sendHeader("Access-Control-Allow-Origin", "*");

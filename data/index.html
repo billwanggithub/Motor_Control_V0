@@ -65,7 +65,9 @@
         }
         
         .rpm-display {
-            text-align: center;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
             margin: 30px 0;
             padding: 30px;
             background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);
@@ -73,6 +75,19 @@
             box-shadow: 0 10px 30px rgba(79, 172, 254, 0.3);
             position: relative;
             overflow: hidden;
+        }
+        
+        .rpm-main {
+            text-align: center;
+            flex: 1;
+        }
+        
+        .pole-pairs-control {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-width: 150px;
+            margin-left: 20px;
         }
         
         .rpm-display::before {
@@ -401,8 +416,27 @@
         </div>
         
         <div class="rpm-display">
-            <div class="rpm-value" id="rpmValue">0.0</div>
-            <div class="rpm-label">RPM</div>
+            <div class="rpm-main">
+                <div class="rpm-value" id="rpmValue">0.0</div>
+                <div class="rpm-label">RPM</div>
+            </div>
+            <div class="pole-pairs-control">
+                <label class="control-label" style="color: white; margin-bottom: 8px;">Pole Pairs</label>
+                <select class="select-dropdown" id="polePairsSelect" style="background: white; color: #333;">
+                    <option value="1">1</option>
+                    <option value="2" selected>2</option>
+                    <option value="3">3</option>
+                    <option value="4">4</option>
+                    <option value="5">5</option>
+                    <option value="6">6</option>
+                    <option value="7">7</option>
+                    <option value="8">8</option>
+                    <option value="9">9</option>
+                    <option value="10">10</option>
+                    <option value="11">11</option>
+                    <option value="12">12</option>
+                </select>
+            </div>
         </div>
         
         <!-- PWM Control Group - Vertical Layout as per specification -->
@@ -566,6 +600,7 @@
         // DOM elements
         const elements = {
             rpmValue: document.getElementById('rpmValue'),
+            polePairsSelect: document.getElementById('polePairsSelect'),
             freqSlider: document.getElementById('freqSlider'),
             freqInput: document.getElementById('freqInput'),
             dutySlider: document.getElementById('dutySlider'),
@@ -648,6 +683,9 @@
             // Max frequency limit
             elements.maxFreqSelect.addEventListener('change', updateMaxFrequencyLimit);
             
+            // Pole pairs selection
+            elements.polePairsSelect.addEventListener('change', updatePolePairs);
+            
             // Preset buttons
             document.querySelectorAll('.preset-btn').forEach(btn => {
                 btn.addEventListener('click', () => {
@@ -701,6 +739,27 @@
                 elements.freqSlider.value = maxFreq;
                 elements.freqInput.value = maxFreq;
                 updatePWM();
+            }
+        }
+        
+        // Update pole pairs
+        async function updatePolePairs() {
+            const polePairs = parseInt(elements.polePairsSelect.value);
+            
+            try {
+                const response = await fetch('/api/pole-pairs', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                    },
+                    body: `polePairs=${polePairs}`
+                });
+                
+                if (response.ok) {
+                    console.log(`Pole pairs updated to: ${polePairs}`);
+                }
+            } catch (error) {
+                console.error('Error updating pole pairs:', error);
             }
         }
         
@@ -807,6 +866,7 @@
                     elements.dutySlider.value = data.duty;
                     elements.dutyInput.value = data.duty;
                     elements.maxFreqSelect.value = data.maxFrequency;
+                    elements.polePairsSelect.value = data.polePairs;
                     
                     updateMaxFrequencyLimit();
                     showToast('Settings loaded successfully', 'success');

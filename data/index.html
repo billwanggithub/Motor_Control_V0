@@ -65,9 +65,7 @@
         }
         
         .rpm-display {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
+            text-align: center;
             margin: 30px 0;
             padding: 30px;
             background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);
@@ -77,17 +75,20 @@
             overflow: hidden;
         }
         
-        .rpm-main {
+        .pole-pairs-section {
             text-align: center;
-            flex: 1;
+            margin: 20px 0;
+            padding: 20px;
+            background: #f8f9fa;
+            border-radius: 10px;
+            border: 2px solid #e0e0e0;
+            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.08);
         }
         
-        .pole-pairs-control {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            min-width: 150px;
-            margin-left: 20px;
+        .pole-pairs-section .control-label {
+            margin-bottom: 10px;
+            font-weight: 600;
+            color: #2c3e50;
         }
         
         .rpm-display::before {
@@ -416,27 +417,27 @@
         </div>
         
         <div class="rpm-display">
-            <div class="rpm-main">
-                <div class="rpm-value" id="rpmValue">0.0</div>
-                <div class="rpm-label">RPM</div>
-            </div>
-            <div class="pole-pairs-control">
-                <label class="control-label" style="color: white; margin-bottom: 8px;">Pole Pairs</label>
-                <select class="select-dropdown" id="polePairsSelect" style="background: white; color: #333;">
-                    <option value="1">1</option>
-                    <option value="2" selected>2</option>
-                    <option value="3">3</option>
-                    <option value="4">4</option>
-                    <option value="5">5</option>
-                    <option value="6">6</option>
-                    <option value="7">7</option>
-                    <option value="8">8</option>
-                    <option value="9">9</option>
-                    <option value="10">10</option>
-                    <option value="11">11</option>
-                    <option value="12">12</option>
-                </select>
-            </div>
+            <div class="rpm-value" id="rpmValue">0.0</div>
+            <div class="rpm-label">RPM</div>
+        </div>
+        
+        <!-- Pole Pairs Section - Positioned below RPM display -->
+        <div class="pole-pairs-section">
+            <label class="control-label">Pole Pairs</label>
+            <select class="select-dropdown" id="polePairsSelect">
+                <option value="1">1</option>
+                <option value="2" selected>2</option>
+                <option value="3">3</option>
+                <option value="4">4</option>
+                <option value="5">5</option>
+                <option value="6">6</option>
+                <option value="7">7</option>
+                <option value="8">8</option>
+                <option value="9">9</option>
+                <option value="10">10</option>
+                <option value="11">11</option>
+                <option value="12">12</option>
+            </select>
         </div>
         
         <!-- PWM Control Group - Vertical Layout as per specification -->

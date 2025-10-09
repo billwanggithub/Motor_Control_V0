@@ -27,6 +27,41 @@ ESP32-WROOM-32
 - **RPM Input**: GPIO 13 (Tachometer/encoder input)
 - **Status LED**: GPIO 2 (Built-in LED)
 
+## Software Technical Specification
+
+### Development Environment
+- **Platform**: PlatformIO with Arduino Framework
+- **Board**: ESP32-WROOM-32 (esp32doit-devkit-v1)
+- **Language**: C++ (Arduino-style)
+
+### Key Libraries
+- **ArduinoJson**: REST API request/response handling
+- **Preferences**: EEPROM-style persistent storage
+- **SPIFFS**: Web interface file system
+- **ESP32 BLE Arduino**: Bluetooth Low Energy provisioning
+- **WiFi**: Network connectivity
+- **WebServer**: HTTP server for dashboard
+
+### Core Components
+- **PWM Generation**: LEDC peripheral with adaptive resolution
+- **RPM Measurement**: Hardware pulse counter (PCNT) with interrupt handling
+- **BLE Provisioning**: Custom service for WiFi credential setup
+- **Web Interface**: Single-page application with REST API backend
+- **Settings Storage**: Non-volatile storage for frequency, duty, pole pairs
+
+### API Endpoints
+- `/api/pwm` - PWM frequency/duty control
+- `/api/rpm` - Real-time RPM readings
+- `/api/pole-pairs` - Pole pairs configuration
+- `/api/settings/save` - Store settings to EEPROM
+- `/api/settings/load` - Restore settings from EEPROM
+
+### Performance Targets
+- **PWM Resolution**: 10-bit (adaptive based on frequency)
+- **RPM Update Rate**: 100ms polling interval
+- **Web Response Time**: <100ms for API calls
+- **Memory Usage**: <512KB flash, <32KB RAM
+
 ## Functional Requirements
 
 ### PWM Output Control

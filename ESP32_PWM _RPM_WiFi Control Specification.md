@@ -74,6 +74,11 @@ The web interface shall provide a comprehensive motor control dashboard with the
 * Visual emphasis with color-coded display
 * Smooth value transitions to prevent flickering
 
+### Pole Pairs
+
+* a combobox is to select the pole pairs. The items are 1~12
+* positioned on right of RPM display
+
 ### PWM Frequency Control
 
 * Dropdown selector for maximum frequency limits (1kHz, 10kHz, 50kHz, 100kHz, 500kHz) for slider and Numeric input range limit. 

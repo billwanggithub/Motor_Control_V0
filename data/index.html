@@ -780,7 +780,7 @@
                 
                 const data = await response.json();
                 
-                if (data.success) {
+                if (data.status === 'OK') {
                     showToast('Settings saved successfully', 'success');
                 } else {
                     showToast('Error saving settings', 'error');
@@ -800,7 +800,7 @@
                 
                 const data = await response.json();
                 
-                if (data.success) {
+                if (data.status === 'OK') {
                     // Update controls with loaded values
                     elements.freqSlider.value = data.frequency;
                     elements.freqInput.value = data.frequency;

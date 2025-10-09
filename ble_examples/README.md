@@ -14,16 +14,14 @@ You can use generic BLE scanner apps like:
 1. **Scan for Devices**: Look for "ESP32-Motor-Control"
 2. **Connect**: Tap to connect to the device
 3. **Find Service**: Look for service UUID: `6e400001-b5a3-f393-e0a9-e50e24dcca9e` (Nordic UART Service)
-4. **Write SSID**: 
+4. **Write Credentials (Simple Format)**: 
    - Find RX characteristic: `6e400002-b5a3-f393-e0a9-e50e24dcca9e` (WRITE property)
-   - Write: `SSID:your_network_name` (include the "SSID:" prefix)
-5. **Write Password**: 
-   - Use same RX characteristic: `6e400002-b5a3-f393-e0a9-e50e24dcca9e`
-   - Write: `PASS:your_wifi_password` (include the "PASS:" prefix)
-6. **Check Status**: 
+   - Write: `ssid:password` (simple colon-separated format)
+   - Example: `billcat:0972156072`
+5. **Check Status**: 
    - Read TX characteristic: `6e400003-b5a3-f393-e0a9-e50e24dcca9e` (READ, NOTIFY)
    - Or read Status characteristic: `6e400004-b5a3-f393-e0a9-e50e24dcca9e`
-   - Should show "SUCCESS:IP_ADDRESS" when WiFi connects
+   - Should show "CREDENTIALS_RECEIVED" then "SUCCESS:IP_ADDRESS" when WiFi connects
 
 ## Arduino/ESP32 BLE Client Example
 
@@ -78,18 +76,12 @@ void setup() {
 }
 
 void sendWiFiCredentials(String ssid, String password) {
-    // Write SSID
-    BLERemoteCharacteristic* pSSIDChar = pRemoteService->getCharacteristic(ssidCharUUID);
-    if (pSSIDChar != nullptr) {
-        pSSIDChar->writeValue(ssid.c_str(), ssid.length());
-        Serial.println("SSID sent: " + ssid);
-    }
-    
-    // Write Password
-    BLERemoteCharacteristic* pPasswordChar = pRemoteService->getCharacteristic(passwordCharUUID);
-    if (pPasswordChar != nullptr) {
-        pPasswordChar->writeValue(password.c_str(), password.length());
-        Serial.println("Password sent");
+    // Write credentials in simple format
+    BLERemoteCharacteristic* pRXChar = pRemoteService->getCharacteristic(ssidCharUUID);
+    if (pRXChar != nullptr) {
+        String credentials = ssid + ":" + password;
+        pRXChar->writeValue(credentials.c_str(), credentials.length());
+        Serial.println("Credentials sent: " + ssid + " (password hidden)");
     }
 }
 
@@ -136,13 +128,10 @@ async def provision_wifi(ssid, password):
     async with BleakClient(target_device) as client:
         print(f"Connected to {target_device.name}")
         
-        # Send SSID
-        await client.write_gatt_char(SSID_CHAR_UUID, ssid.encode())
-        print(f"SSID sent: {ssid}")
-        
-        # Send Password
-        await client.write_gatt_char(PASSWORD_CHAR_UUID, password.encode())
-        print("Password sent")
+        # Send credentials in simple format
+        credentials = f"{ssid}:{password}"
+        await client.write_gatt_char(SSID_CHAR_UUID, credentials.encode())
+        print(f"Credentials sent: {ssid} (password hidden)")
         
         # Wait and check status
         await asyncio.sleep(10)

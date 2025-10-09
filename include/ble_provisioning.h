@@ -32,7 +32,7 @@ public:
     ~BLEProvisioning();
     
     // Setup and initialization
-    bool begin();
+    bool begin(const String& deviceName = "ESP32-Motor-Control");
     void end();
     
     // Main loop processing
@@ -65,6 +65,7 @@ private:
     String wifiSSID;
     String wifiPassword;
     String statusMessage;
+    String deviceName;
     
     bool deviceConnected;
     bool oldDeviceConnected;

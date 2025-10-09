@@ -40,7 +40,7 @@ ESP32-WROOM-32
 ### RPM Measurement
 
 * Use interrupt-based or hardware pulse counter for input.
-* Pole pairs selectable via software (range: 1–12).
+* Pole pairs selectable via software (range: 1–12). The Pole pairs default value is 2.
 * Measure input frequency in Hz.
 * Calculate RPM using:
   ```
@@ -53,6 +53,7 @@ ESP32-WROOM-32
 * BLE-based credential provisioning for initial setup
 * Enable BLE and Disable WiFi/Web server at power up
 * WiFi SSID and password received via BLE 
+* send both SSID and password in a single message, "ssid:password" format.
 * BLE will feedback the SSID, password success
 * After BLE feedback, connect to WIFI and start the WEB server
 
@@ -62,11 +63,12 @@ The web interface shall provide a comprehensive motor control dashboard with the
 
 ### Title and subtitle
 
-* configurable
+* Title and subtitle on the top most
+* WiFi connection status indicator on the right of Title and subtitle block
 
 ### RPM Display
 
-* Positioned on the most top.
+* Positioned right below the Title and subtitle block .
 * Large, prominent RPM value display with 1 decimal precision
 * Real-time updates via automatic polling
 * Visual emphasis with color-coded display
@@ -74,9 +76,10 @@ The web interface shall provide a comprehensive motor control dashboard with the
 
 ### PWM Frequency Control
 
-* Dropdown selector for maximum frequency limits (1kHz, 10kHz, 50kHz, 100kHz, 500kHz) for slider and Numeric input range limit
+* Dropdown selector for maximum frequency limits (1kHz, 10kHz, 50kHz, 100kHz, 500kHz) for slider and Numeric input range limit. 
+Positioned on right of the Max Frequency Limit label.
 * Slider control for real-time frequency adjustment(0~ 500KHz).
-* Numeric input field for precise frequency entry .
+* Numeric input field for precise frequency entry . Positioned just on right of frequency label.
 * Up, Down Button for frequency aadjustment. 
 * a step size comobox drop down list for frequency step selection. The steps are 1,10,100. 
 * The step size of Up, Down Button and slider is controlled by the step size comobox
@@ -87,7 +90,7 @@ The web interface shall provide a comprehensive motor control dashboard with the
 ### PWM Duty Control
 
 * Slider control for real-time duty adjustment (1-100).
-* Numeric input field for precise duty entry .
+* Numeric input field for precise duty entry . Positioned just on right of duty cycle label.
 * Up, Down Button for duty aadjustment. 
 * a step size comobox drop down list for duty step selection. The steps are 0.1,1,5,10. 
 * a group of duty preset buttons arranged by 2 rows and 3 columns. The Setting are 0, 10, 25, 50, 75, 100.
@@ -101,11 +104,16 @@ The web interface shall provide a comprehensive motor control dashboard with the
 - **Load**: Restores saved settings from EEPROM
 - **Default Values**: 10kHz frequency, 0% duty on power-up
 
+#### Customized string
+
+- BLE broadcast name
+- Web server title and subtitle
+
 ## System Status Panel
 * Current PWM frequency and duty cycle display
 * Active pole pairs and max frequency configuration
 * System uptime counter with formatted display (HH:MM:SS)
-* WiFi connection status indicator
+* WiFi connection status indicator 
 * Real-time connection status with pulse animations
 * Live update indicator showing communication status
 

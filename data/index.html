@@ -483,6 +483,39 @@
         </div>
     </div>
     
+    <!-- Configuration Panel -->
+    <div class="control-panel" style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; margin-top: 30px;">
+        <h3 class="panel-title" style="color: white; border-color: #3498db;">System Configuration</h3>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+            <div class="control-group">
+                <label class="control-label" style="color: white;">Web Page Title:</label>
+                <input type="text" id="configTitle" class="input-field" maxlength="50" placeholder="ESP32 Motor Control" style="margin-bottom: 10px;">
+                
+                <label class="control-label" style="color: white;">Web Page Subtitle:</label>
+                <input type="text" id="configSubtitle" class="input-field" maxlength="50" placeholder="PWM & RPM Monitor" style="margin-bottom: 10px;">
+                
+                <label class="control-label" style="color: white;">BLE Device Name:</label>
+                <input type="text" id="configBleDeviceName" class="input-field" maxlength="30" placeholder="ESP32-Motor-Control">
+            </div>
+            <div class="control-group">
+                <div style="display: flex; flex-direction: column; gap: 10px; height: 100%; justify-content: center;">
+                    <button onclick="loadConfiguration()" class="preset-btn" style="background: #2ecc71; border: none; color: white; padding: 12px; border-radius: 8px; cursor: pointer; font-weight: bold;">
+                        📥 Load Config
+                    </button>
+                    <button onclick="saveConfiguration()" class="preset-btn" style="background: #e74c3c; border: none; color: white; padding: 12px; border-radius: 8px; cursor: pointer; font-weight: bold;">
+                        💾 Save Config
+                    </button>
+                    <button onclick="applyConfiguration()" class="preset-btn" style="background: #f39c12; border: none; color: white; padding: 12px; border-radius: 8px; cursor: pointer; font-weight: bold;">
+                        ✅ Apply Changes
+                    </button>
+                </div>
+            </div>
+        </div>
+        <div style="margin-top: 15px; padding: 10px; background: rgba(255,255,255,0.1); border-radius: 8px; font-size: 0.9em;">
+            <strong>Note:</strong> BLE device name changes require a system restart to take effect. Use "Apply Changes" first, then "Save Config" to persist settings.
+        </div>
+    </div>
+    
     <div class="toast" id="toast"></div>
     
     <script>
@@ -515,6 +548,9 @@
             statusHeap: document.getElementById('statusHeap'),
             pageTitle: document.getElementById('pageTitle'),
             pageSubtitle: document.getElementById('pageSubtitle'),
+            configTitle: document.getElementById('configTitle'),
+            configSubtitle: document.getElementById('configSubtitle'),
+            configBleDeviceName: document.getElementById('configBleDeviceName'),
             toast: document.getElementById('toast')
         };
         
@@ -524,6 +560,7 @@
             updateMaxFrequencyLimit();
             startUpdateLoop();
             loadSettings();
+            loadConfiguration();
         }
         
         // Setup all event listeners
@@ -744,6 +781,90 @@
             setTimeout(() => {
                 elements.toast.classList.remove('show');
             }, 3000);
+        }
+        
+        // Configuration functions
+        function loadConfiguration() {
+            fetch('/api/config')
+                .then(response => response.json())
+                .then(data => {
+                    elements.configTitle.value = data.title || 'ESP32 Motor Control';
+                    elements.configSubtitle.value = data.subtitle || 'PWM & RPM Monitor';
+                    elements.configBleDeviceName.value = data.bleDeviceName || 'ESP32-Motor-Control';
+                    showToast('Configuration loaded successfully!', 'success');
+                })
+                .catch(error => {
+                    console.error('Error loading configuration:', error);
+                    showToast('Failed to load configuration!', 'error');
+                });
+        }
+        
+        function saveConfiguration() {
+            const config = {
+                title: elements.configTitle.value.trim(),
+                subtitle: elements.configSubtitle.value.trim(),
+                bleDeviceName: elements.configBleDeviceName.value.trim()
+            };
+            
+            if (!config.title || !config.subtitle || !config.bleDeviceName) {
+                showToast('All fields are required!', 'error');
+                return;
+            }
+            
+            fetch('/api/config', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify(config)
+            })
+            .then(response => response.json())
+            .then(data => {
+                showToast('Configuration saved successfully!', 'success');
+                // Auto-save to EEPROM
+                return fetch('/api/save', { method: 'POST' });
+            })
+            .then(() => {
+                showToast('Configuration persisted to EEPROM!', 'success');
+            })
+            .catch(error => {
+                console.error('Error saving configuration:', error);
+                showToast('Failed to save configuration!', 'error');
+            });
+        }
+        
+        function applyConfiguration() {
+            const config = {
+                title: elements.configTitle.value.trim(),
+                subtitle: elements.configSubtitle.value.trim(),
+                bleDeviceName: elements.configBleDeviceName.value.trim()
+            };
+            
+            if (!config.title || !config.subtitle || !config.bleDeviceName) {
+                showToast('All fields are required!', 'error');
+                return;
+            }
+            
+            fetch('/api/config', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify(config)
+            })
+            .then(response => response.json())
+            .then(data => {
+                // Update the page title and subtitle immediately
+                elements.pageTitle.textContent = config.title;
+                elements.pageSubtitle.textContent = config.subtitle;
+                document.title = config.title + ' Dashboard';
+                
+                showToast('Configuration applied! Use "Save Config" to persist.', 'success');
+            })
+            .catch(error => {
+                console.error('Error applying configuration:', error);
+                showToast('Failed to apply configuration!', 'error');
+            });
         }
         
         // Start the update loop

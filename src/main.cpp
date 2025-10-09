@@ -41,8 +41,9 @@ struct MotorSettings {
     float duty = DEFAULT_DUTY;
     uint8_t polePairs = DEFAULT_POLE_PAIRS;
     uint32_t maxFrequency = DEFAULT_MAX_FREQ;
-    String title = "ESP32 Motor Control";
-    String subtitle = "PWM & RPM Monitor";
+    String title = "GMT Motor Control";
+    String subtitle = "PWM Control & RPM Monitor";
+    String bleDeviceName = "GMT_Motor_BLE";
 };
 
 // Forward declarations
@@ -183,8 +184,8 @@ void setupBLEProvisioning() {
     bleProvisioning.setOnCredentialsReceived(onBLECredentialsReceived);
     bleProvisioning.setOnProvisioningComplete(onBLEProvisioningComplete);
     
-    // Start BLE provisioning
-    if (bleProvisioning.begin()) {
+    // Start BLE provisioning with custom device name
+    if (bleProvisioning.begin(motorSettings.bleDeviceName)) {
         currentSystemState = SYSTEM_BLE_PROVISIONING;
         Serial.println("✅ BLE Provisioning started successfully");
     } else {
@@ -447,8 +448,76 @@ void setupWebServer() {
         server.send(200, "application/json", response);
     });
     
+    // API: Configure custom strings (GET)
+    server.on("/api/config", HTTP_GET, []() {
+        server.sendHeader("Access-Control-Allow-Origin", "*");
+        server.sendHeader("Content-Type", "application/json");
+        
+        JsonDocument doc;
+        doc["title"] = motorSettings.title;
+        doc["subtitle"] = motorSettings.subtitle;
+        doc["bleDeviceName"] = motorSettings.bleDeviceName;
+        
+        String response;
+        serializeJson(doc, response);
+        server.send(200, "application/json", response);
+    });
+    
+    // API: Configure custom strings (POST)
+    server.on("/api/config", HTTP_POST, []() {
+        server.sendHeader("Access-Control-Allow-Origin", "*");
+        server.sendHeader("Content-Type", "application/json");
+        
+        JsonDocument doc;
+        deserializeJson(doc, server.arg("plain"));
+        
+        bool changed = false;
+        
+        if (doc.containsKey("title")) {
+            String newTitle = doc["title"].as<String>();
+            if (newTitle.length() > 0 && newTitle.length() <= 50) {
+                motorSettings.title = newTitle;
+                changed = true;
+            }
+        }
+        
+        if (doc.containsKey("subtitle")) {
+            String newSubtitle = doc["subtitle"].as<String>();
+            if (newSubtitle.length() > 0 && newSubtitle.length() <= 50) {
+                motorSettings.subtitle = newSubtitle;
+                changed = true;
+            }
+        }
+        
+        if (doc.containsKey("bleDeviceName")) {
+            String newBleDeviceName = doc["bleDeviceName"].as<String>();
+            if (newBleDeviceName.length() > 0 && newBleDeviceName.length() <= 30) {
+                motorSettings.bleDeviceName = newBleDeviceName;
+                changed = true;
+            }
+        }
+        
+        JsonDocument response;
+        response["status"] = "OK";
+        response["message"] = changed ? "Configuration updated" : "No valid changes";
+        response["title"] = motorSettings.title;
+        response["subtitle"] = motorSettings.subtitle;
+        response["bleDeviceName"] = motorSettings.bleDeviceName;
+        
+        String responseStr;
+        serializeJson(response, responseStr);
+        server.send(200, "application/json", responseStr);
+    });
+    
     // Handle preflight CORS requests
     server.on("/api/pwm", HTTP_OPTIONS, []() {
+        server.sendHeader("Access-Control-Allow-Origin", "*");
+        server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+        server.sendHeader("Access-Control-Allow-Headers", "Content-Type");
+        server.send(200);
+    });
+    
+    server.on("/api/config", HTTP_OPTIONS, []() {
         server.sendHeader("Access-Control-Allow-Origin", "*");
         server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
         server.sendHeader("Access-Control-Allow-Headers", "Content-Type");
@@ -642,6 +711,7 @@ void saveSettings() {
     preferences.putUInt("maxFreq", motorSettings.maxFrequency);
     preferences.putString("title", motorSettings.title);
     preferences.putString("subtitle", motorSettings.subtitle);
+    preferences.putString("bleDeviceName", motorSettings.bleDeviceName);
     
     Serial.println("Settings saved to EEPROM");
 }
@@ -651,8 +721,9 @@ void loadSettings() {
     motorSettings.duty = preferences.getFloat("duty", DEFAULT_DUTY);
     motorSettings.polePairs = preferences.getUChar("polePairs", DEFAULT_POLE_PAIRS);
     motorSettings.maxFrequency = preferences.getUInt("maxFreq", DEFAULT_MAX_FREQ);
-    motorSettings.title = preferences.getString("title", "ESP32 Motor Control");
-    motorSettings.subtitle = preferences.getString("subtitle", "PWM & RPM Monitor");
+    motorSettings.title = preferences.getString("title", "GMT Motor Control");
+    motorSettings.subtitle = preferences.getString("subtitle", "PWM Control & RPM Monitor");
+    motorSettings.bleDeviceName = preferences.getString("bleDeviceName", "GMT_Motor_BLE");
     
     Serial.printf("✅ Settings loaded: Freq=%d, Duty=%.1f, Poles=%d\n",
                   motorSettings.frequency, motorSettings.duty, motorSettings.polePairs);
@@ -682,6 +753,7 @@ String getSystemStatus() {
     doc["freeHeap"] = ESP.getFreeHeap();
     doc["title"] = motorSettings.title;
     doc["subtitle"] = motorSettings.subtitle;
+    doc["bleDeviceName"] = motorSettings.bleDeviceName;
     
     String output;
     serializeJson(doc, output);

@@ -8,19 +8,22 @@ BLEProvisioning::BLEProvisioning()
     : pServer(nullptr), pService(nullptr), pSSIDCharacteristic(nullptr), 
       pPasswordCharacteristic(nullptr), pStatusCharacteristic(nullptr),
       currentState(BLE_IDLE), deviceConnected(false), oldDeviceConnected(false),
-      lastStateChange(0), wifiSSID(""), wifiPassword(""), statusMessage("") {
+      lastStateChange(0), wifiSSID(""), wifiPassword(""), statusMessage(""), deviceName("") {
 }
 
 BLEProvisioning::~BLEProvisioning() {
     end();
 }
 
-bool BLEProvisioning::begin() {
+bool BLEProvisioning::begin(const String& deviceName) {
     Serial.println("🔵 Initializing BLE Provisioning...");
+    
+    // Store device name
+    this->deviceName = deviceName;
     
     try {
         // Initialize BLE Device
-        BLEDevice::init(BLE_DEVICE_NAME);
+        BLEDevice::init(deviceName.c_str());
         
         // Setup BLE Server and Service
         setupBLEServer();
@@ -40,7 +43,7 @@ bool BLEProvisioning::begin() {
         updateState(BLE_WAITING_CREDENTIALS);
         
         Serial.printf("✅ BLE Provisioning started successfully\n");
-        Serial.printf("📱 Device Name: %s\n", BLE_DEVICE_NAME);
+        Serial.printf("📱 Device Name: %s\n", deviceName.c_str());
         Serial.printf("🔍 Service UUID: %s\n", BLE_SERVICE_UUID);
         Serial.println("🎯 Ready to receive WiFi credentials via BLE");
         
@@ -149,6 +152,8 @@ void BLEProvisioning::setupBLEService() {
         BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY
     );
     pPasswordCharacteristic->setCallbacks(new BLEProvisioningCharacteristicCallbacks(this, "TX"));
+    
+    // Add CCCD descriptor for notifications - ESP32 automatically handles WRITE permissions for CCCD
     pPasswordCharacteristic->addDescriptor(new BLE2902());
     pPasswordCharacteristic->setValue(std::string("WAITING")); // Initial status
     
@@ -158,13 +163,15 @@ void BLEProvisioning::setupBLEService() {
         BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY
     );
     pStatusCharacteristic->setCallbacks(new BLEProvisioningCharacteristicCallbacks(this, "STATUS"));
+    
+    // Add CCCD descriptor for notifications - ESP32 automatically handles WRITE permissions for CCCD
     pStatusCharacteristic->addDescriptor(new BLE2902());
     pStatusCharacteristic->setValue(std::string("WAITING")); // Initial status
     
     // Start the service
     pService->start();
     Serial.printf("✅ BLE Service started with UUID: %s\n", BLE_SERVICE_UUID);
-    Serial.println("📝 Protocol: Send 'SSID:your_network' and 'PASS:your_password' to RX characteristic");
+    Serial.println("📝 Protocol: Send 'ssid:password' to RX characteristic");
 }
 
 void BLEProvisioning::updateState(BLEProvisioningState newState) {
@@ -204,18 +211,24 @@ void BLEProvisioning::updateState(BLEProvisioningState newState) {
 }
 
 void BLEProvisioning::updateStatusCharacteristic() {
+    String debugMsg = "Updating status: " + statusMessage;
+    Serial.println(debugMsg);
+    
     if (pStatusCharacteristic) {
         pStatusCharacteristic->setValue(std::string(statusMessage.c_str()));
         if (deviceConnected) {
             pStatusCharacteristic->notify();
+            Serial.println("Status characteristic notified");
         }
     }
     
     // Also update TX characteristic for Nordic UART compatibility
     if (pPasswordCharacteristic) {
         pPasswordCharacteristic->setValue(std::string(statusMessage.c_str()));
+        Serial.printf("TX characteristic value set to: %s\n", statusMessage.c_str());
         if (deviceConnected) {
             pPasswordCharacteristic->notify();
+            Serial.println("TX characteristic notified: " + statusMessage);
         }
     }
 }
@@ -237,7 +250,7 @@ void BLEProvisioning::setConnectionStatus(bool success, const String& message) {
 // BLE Server Callbacks Implementation
 void BLEProvisioningServerCallbacks::onConnect(BLEServer* pServer) {
     pProvisioning->deviceConnected = true;
-    Serial.println("📱 BLE client connected");
+    Serial.println("📱 BLE client connected - device ready for communication");
 }
 
 void BLEProvisioningServerCallbacks::onDisconnect(BLEServer* pServer) {
@@ -253,42 +266,56 @@ void BLEProvisioningCharacteristicCallbacks::onWrite(BLECharacteristic* pCharact
     if (characteristicType == "RX") {
         Serial.printf("📡 Received: %s\n", value.c_str());
         
-        // Parse command protocol: "SSID:network_name" or "PASS:password"
-        if (value.startsWith("SSID:")) {
-            pProvisioning->wifiSSID = value.substring(5); // Remove "SSID:" prefix
-            Serial.printf("📡 WiFi SSID set to: %s\n", pProvisioning->wifiSSID.c_str());
+        // Parse simple format: "ssid:password"
+        int colonIndex = value.indexOf(':');
+        if (colonIndex > 0) {
+            pProvisioning->wifiSSID = value.substring(0, colonIndex);
+            pProvisioning->wifiPassword = value.substring(colonIndex + 1);
             
-            // Send acknowledgment via TX characteristic
-            pProvisioning->pPasswordCharacteristic->setValue(std::string("SSID_RECEIVED"));
-            pProvisioning->pPasswordCharacteristic->notify();
+            Serial.printf("📡 WiFi SSID: %s\n", pProvisioning->wifiSSID.c_str());
             
-        } else if (value.startsWith("PASS:")) {
-            pProvisioning->wifiPassword = value.substring(5); // Remove "PASS:" prefix
+            // Create masked password for logging
             String maskedPassword = "";
             for (int i = 0; i < pProvisioning->wifiPassword.length(); i++) {
                 maskedPassword += "*";
             }
-            Serial.printf("🔐 WiFi Password set: %s\n", maskedPassword.c_str());
+            Serial.printf("🔐 WiFi Password: %s\n", maskedPassword.c_str());
             
-            // Send acknowledgment via TX characteristic  
-            pProvisioning->pPasswordCharacteristic->setValue(std::string("PASS_RECEIVED"));
-            pProvisioning->pPasswordCharacteristic->notify();
-            
-            // Check if we have both SSID and password
-            if (!pProvisioning->wifiSSID.isEmpty() && !pProvisioning->wifiPassword.isEmpty()) {
-                pProvisioning->updateState(BLE_CREDENTIALS_RECEIVED);
+            // Send immediate acknowledgment via TX characteristic
+            Serial.println("Sending CREDENTIALS_RECEIVED response...");
+            if (pProvisioning->pPasswordCharacteristic) {
+                pProvisioning->pPasswordCharacteristic->setValue(std::string("CREDENTIALS_RECEIVED"));
+                // Always try to notify, but don't depend on it for functionality
+                pProvisioning->pPasswordCharacteristic->notify();
+                Serial.println("TX characteristic updated with CREDENTIALS_RECEIVED");
             }
+            
+            // Trigger WiFi connection
+            pProvisioning->updateState(BLE_CREDENTIALS_RECEIVED);
+            
         } else {
-            Serial.printf("❌ Invalid format. Use 'SSID:your_network' or 'PASS:your_password'\n");
-            pProvisioning->pPasswordCharacteristic->setValue(std::string("ERROR:Invalid format. Use SSID:network or PASS:password"));
-            pProvisioning->pPasswordCharacteristic->notify();
+            Serial.printf("❌ Invalid format. Use 'ssid:password'\n");
+            if (pProvisioning->pPasswordCharacteristic) {
+                pProvisioning->pPasswordCharacteristic->setValue(std::string("ERROR:Use format ssid:password"));
+                pProvisioning->pPasswordCharacteristic->notify();
+                Serial.println("TX characteristic updated with ERROR message");
+            }
         }
     }
 }
 
 void BLEProvisioningCharacteristicCallbacks::onRead(BLECharacteristic* pCharacteristic) {
-    if (characteristicType == "TX" || characteristicType == "STATUS") {
-        Serial.printf("📖 Status read: %s\n", pProvisioning->statusMessage.c_str());
+    Serial.printf("📖 %s characteristic read\n", characteristicType.c_str());
+    
+    if (characteristicType == "TX") {
+        // Ensure the current status is always available when read
+        std::string currentValue = pProvisioning->statusMessage.c_str();
+        pCharacteristic->setValue(currentValue);
+        Serial.printf("📖 TX read response: '%s' (length: %d)\n", currentValue.c_str(), currentValue.length());
+    } else if (characteristicType == "STATUS") {
+        std::string currentValue = pProvisioning->statusMessage.c_str();
+        pCharacteristic->setValue(currentValue);
+        Serial.printf("📖 Status read: '%s' (length: %d)\n", currentValue.c_str(), currentValue.length());
     } else if (characteristicType == "RX") {
         Serial.println("📖 RX characteristic read (for writing only)");
     }

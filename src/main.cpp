@@ -46,6 +46,7 @@ struct MotorSettings {
     String bleDeviceName = "GMT_Motor_BLE";
     float dutyStepSize = 1.0;      // Default duty step: 1%
     uint32_t freqStepSize = 10;    // Default frequency step: 10 Hz
+    String language = "en";        // Default language: English ("en" or "zh-CN")
 };
 
 // Forward declarations
@@ -54,6 +55,7 @@ void setupPWM();
 void setupRPMCounter();
 void setupBLEProvisioning();
 void setupWiFiFromBLE(String ssid, String password);
+void connectToWiFi(String ssid, String password);
 void setupWebServer();
 void setPWMFrequency(uint32_t frequency);
 void setPWMDuty(float duty);
@@ -135,6 +137,28 @@ void setup() {
 void loop() {
     unsigned long currentTime = millis();
     
+    // Check for serial commands for WiFi setup (temporary debug feature)
+    if (Serial.available()) {
+        String input = Serial.readStringUntil('\n');
+        input.trim();
+        
+        if (input.startsWith("wifi:")) {
+            // Parse wifi:ssid:password format
+            int firstColon = input.indexOf(':', 5);
+            if (firstColon > 5) {
+                String ssid = input.substring(5, firstColon);
+                String password = input.substring(firstColon + 1);
+                
+                Serial.printf("🔧 Debug WiFi Setup: SSID='%s', Password='%s'\n", ssid.c_str(), password.c_str());
+                
+                // Force WiFi connection with these credentials
+                currentSystemState = SYSTEM_WIFI_CONNECTING;
+                connectToWiFi(ssid, password);
+                return;
+            }
+        }
+    }
+    
     // Handle different system states
     switch (currentSystemState) {
         case SYSTEM_BLE_PROVISIONING:
@@ -212,6 +236,10 @@ void setupBLEProvisioning() {
         Serial.println("❌ BLE Provisioning failed to start");
         // Could fallback to direct WiFi here if needed
     }
+}
+
+void connectToWiFi(String ssid, String password) {
+    setupWiFiFromBLE(ssid, password);
 }
 
 void onBLECredentialsReceived(String ssid, String password) {
@@ -508,6 +536,7 @@ void setupWebServer() {
         doc["bleDeviceName"] = motorSettings.bleDeviceName;
         doc["dutyStepSize"] = motorSettings.dutyStepSize;
         doc["freqStepSize"] = motorSettings.freqStepSize;
+        doc["language"] = motorSettings.language;
         
         String response;
         serializeJson(doc, response);
@@ -564,6 +593,14 @@ void setupWebServer() {
             }
         }
         
+        if (doc["language"].is<String>()) {
+            String newLanguage = doc["language"].as<String>();
+            if (newLanguage == "en" || newLanguage == "zh-CN") {
+                motorSettings.language = newLanguage;
+                changed = true;
+            }
+        }
+        
         JsonDocument response;
         response["status"] = "OK";
         response["message"] = changed ? "Configuration updated" : "No valid changes";
@@ -572,6 +609,7 @@ void setupWebServer() {
         response["bleDeviceName"] = motorSettings.bleDeviceName;
         response["dutyStepSize"] = motorSettings.dutyStepSize;
         response["freqStepSize"] = motorSettings.freqStepSize;
+        response["language"] = motorSettings.language;
         
         String responseStr;
         serializeJson(response, responseStr);
@@ -783,6 +821,7 @@ void saveSettings() {
     preferences.putString("bleDeviceName", motorSettings.bleDeviceName);
     preferences.putFloat("dutyStep", motorSettings.dutyStepSize);
     preferences.putUInt("freqStep", motorSettings.freqStepSize);
+    preferences.putString("language", motorSettings.language);
     
     Serial.println("Settings saved to EEPROM");
 }
@@ -797,6 +836,7 @@ void loadSettings() {
     motorSettings.bleDeviceName = preferences.getString("bleDeviceName", "GMT_Motor_BLE");
     motorSettings.dutyStepSize = preferences.getFloat("dutyStep", 1.0);
     motorSettings.freqStepSize = preferences.getUInt("freqStep", 10);
+    motorSettings.language = preferences.getString("language", "en");
     
     Serial.printf("✅ Settings loaded: Freq=%d, Duty=%.1f, Poles=%d\n",
                   motorSettings.frequency, motorSettings.duty, motorSettings.polePairs);

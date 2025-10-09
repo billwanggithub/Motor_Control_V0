@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>JS Syntax Test</title>
+</head>
+<body>
+    <h1>JavaScript Syntax Test</h1>
+    <div id="status">Testing...</div>
+    
+    <script>
+        // Test the problematic section
+        function init() {
+            console.log("Init function called");
+            setupEventListeners();
+            updateMaxFrequencyLimit();
+            startUpdateLoop();
+            loadSettings();
+            loadConfiguration();
+            
+            // Load language preference
+            fetch('/api/config')
+                .then(response => response.json())
+                .then(data => {
+                    const savedLang = data.language || localStorage.getItem('language') || 'en';
+                    console.log("Language loaded:", savedLang);
+                })
+                .catch(error => {
+                    console.error('Error loading language:', error);
+                    const savedLang = localStorage.getItem('language') || 'en';
+                    console.log("Fallback language:", savedLang);
+                });
+        }
+        
+        function setupEventListeners() { console.log("Setup listeners"); }
+        function updateMaxFrequencyLimit() { console.log("Update max freq"); }
+        function startUpdateLoop() { console.log("Start update loop"); }
+        function loadSettings() { console.log("Load settings"); }
+        function loadConfiguration() { console.log("Load config"); }
+        
+        // Test init
+        init();
+        document.getElementById('status').textContent = "JavaScript syntax is OK!";
+    </script>
+</body>
+</html>

@@ -476,18 +476,26 @@
                 <p class="subtitle" id="pageSubtitle">PWM & RPM Monitor</p>
             </div>
             
+            <!-- Language Selector -->
+            <div style="position: absolute; top: 20px; right: 20px;">
+                <select id="languageSelect" class="select-dropdown" style="min-width: 120px;">
+                    <option value="en">English</option>
+                    <option value="zh-CN">简体中文</option>
+                </select>
+            </div>
+            
             <!-- Status Group for BLE and WiFi -->
             <div class="status-group">
                 <div class="status-box">
-                    <div class="status-label">WiFi</div>
+                    <div class="status-label" data-i18n="wifi">WiFi</div>
                     <div class="status-value">
                         <span class="connection-status disconnected" id="wifiStatusHeader"></span>
-                        <span id="wifiIpHeader">Not Connected</span>
+                        <span id="wifiIpHeader" data-i18n="not-connected">Not Connected</span>
                     </div>
                 </div>
                 
                 <div class="status-box">
-                    <div class="status-label">BLE</div>
+                    <div class="status-label" data-i18n="ble">BLE</div>
                     <div class="status-value">
                         <span class="connection-status disconnected" id="bleStatus"></span>
                         <span id="bleDeviceName">---</span>
@@ -498,7 +506,7 @@
         
         <!-- Pole Pairs Section - Positioned above RPM display -->
         <div class="pole-pairs-section">
-            <label class="control-label">Pole Pairs</label>
+            <label class="control-label" data-i18n="pole-pairs">Pole Pairs</label>
             <select class="select-dropdown" id="polePairsSelect">
                 <option value="1">1</option>
                 <option value="2" selected>2</option>
@@ -524,11 +532,11 @@
         <div class="pwm-control-group">
             <!-- PWM Duty Control - Positioned right below RPM display -->
             <div class="control-panel">
-                <h3 class="panel-title">PWM Duty Control</h3>
+                <h3 class="panel-title" data-i18n="pwm-duty-control">PWM Duty Control</h3>
                 
                 <div class="control-group">
                     <div class="input-group">
-                        <label class="control-label">Duty Cycle (%)</label>
+                        <label class="control-label" data-i18n="duty-cycle">Duty Cycle (%)</label>
                         <input type="number" class="number-input" id="dutyInput" min="0" max="100" value="0" step="0.1">
                     </div>
                     <div class="input-group">
@@ -537,7 +545,7 @@
                         <button class="btn btn-secondary btn-small" id="dutyUpBtn">+</button>
                     </div>
                     <div class="step-size-group">
-                        <label class="control-label">Step Size</label>
+                        <label class="control-label" data-i18n="step-size">Step Size</label>
                         <select class="select-dropdown" id="dutyStepSelect">
                             <option value="0.1">0.1%</option>
                             <option value="1" selected>1%</option>
@@ -548,7 +556,7 @@
                 </div>
                 
                 <div class="control-group">
-                    <label class="control-label">Duty Presets</label>
+                    <label class="control-label" data-i18n="duty-presets">Duty Presets</label>
                     <div class="preset-buttons">
                         <button class="preset-btn" data-duty="0">0%</button>
                         <button class="preset-btn" data-duty="10">10%</button>
@@ -562,11 +570,11 @@
             
             <!-- PWM Frequency Control - Positioned right below duty controls -->
             <div class="control-panel">
-                <h3 class="panel-title">PWM Frequency Control</h3>
+                <h3 class="panel-title" data-i18n="pwm-frequency-control">PWM Frequency Control</h3>
                 
                 <div class="control-group">
                     <div class="input-group">
-                        <label class="control-label">Max Frequency Limit</label>
+                        <label class="control-label" data-i18n="max-frequency-limit">Max Frequency Limit</label>
                         <select class="select-dropdown" id="maxFreqSelect">
                             <option value="1000">1 kHz</option>
                             <option value="10000">10 kHz</option>
@@ -579,7 +587,7 @@
                 
                 <div class="control-group">
                     <div class="input-group">
-                        <label class="control-label">Frequency (Hz)</label>
+                        <label class="control-label" data-i18n="frequency">Frequency (Hz)</label>
                         <input type="number" class="number-input" id="freqInput" min="10" max="500000" value="10000">
                     </div>
                     <div class="input-group">
@@ -588,7 +596,7 @@
                         <button class="btn btn-secondary btn-small" id="freqUpBtn">+</button>
                     </div>
                     <div class="step-size-group">
-                        <label class="control-label">Step Size</label>
+                        <label class="control-label" data-i18n="step-size">Step Size</label>
                         <select class="select-dropdown" id="freqStepSelect">
                             <option value="1">1 Hz</option>
                             <option value="10" selected>10 Hz</option>
@@ -600,40 +608,40 @@
         </div>
         
         <div class="save-load-buttons">
-            <button class="btn btn-success" id="saveBtn">Save Settings</button>
-            <button class="btn btn-primary" id="loadBtn">Load Settings</button>
+            <button class="btn btn-success" id="saveBtn" data-i18n="save-settings">Save Settings</button>
+            <button class="btn btn-primary" id="loadBtn" data-i18n="load-settings">Load Settings</button>
         </div>
         
         <div class="status-panel">
-            <h3 class="panel-title" style="color: white; border-color: #3498db;">System Status</h3>
+            <h3 class="panel-title" style="color: white; border-color: #3498db;" data-i18n="system-status">System Status</h3>
             <div class="status-grid">
                 <div class="status-item">
                     <div class="status-value" id="statusFreq">0 Hz</div>
-                    <div class="status-label">Current Frequency</div>
+                    <div class="status-label" data-i18n="pwm-frequency">Current Frequency</div>
                 </div>
                 <div class="status-item">
                     <div class="status-value" id="statusDuty">0.0%</div>
-                    <div class="status-label">Current Duty</div>
+                    <div class="status-label" data-i18n="pwm-duty">Current Duty</div>
                 </div>
                 <div class="status-item">
                     <div class="status-value" id="statusPoles">1</div>
-                    <div class="status-label">Pole Pairs</div>
+                    <div class="status-label" data-i18n="pole-pairs">Pole Pairs</div>
                 </div>
                 <div class="status-item">
                     <div class="status-value" id="statusUptime">00:00:00</div>
-                    <div class="status-label">System Uptime</div>
+                    <div class="status-label" data-i18n="system-uptime">System Uptime</div>
                 </div>
                 <div class="status-item">
                     <div class="status-value">
                         <span class="connection-status disconnected" id="wifiStatus"></span>
                         <span id="wifiText">Disconnected</span>
                     </div>
-                    <div class="status-label">WiFi Status</div>
+                    <div class="status-label" data-i18n="wifi">WiFi Status</div>
                     <div id="wifiIp" style="font-size: 0.85em; margin-top: 5px; opacity: 0.9;"></div>
                 </div>
                 <div class="status-item">
                     <div class="status-value" id="statusHeap">0 KB</div>
-                    <div class="status-label">Free Memory</div>
+                    <div class="status-label" data-i18n="free-heap">Free Memory</div>
                 </div>
             </div>
         </div>
@@ -641,27 +649,27 @@
     
     <!-- Configuration Panel -->
     <div class="control-panel" style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; margin-top: 30px;">
-        <h3 class="panel-title" style="color: white; border-color: #3498db;">System Configuration</h3>
+        <h3 class="panel-title" style="color: white; border-color: #3498db;" data-i18n="configuration">System Configuration</h3>
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
             <div class="control-group">
-                <label class="control-label" style="color: white;">Web Page Title:</label>
+                <label class="control-label" style="color: white;" data-i18n="web-title">Web Page Title:</label>
                 <input type="text" id="configTitle" class="input-field" maxlength="50" placeholder="ESP32 Motor Control" style="margin-bottom: 10px;">
                 
-                <label class="control-label" style="color: white;">Web Page Subtitle:</label>
+                <label class="control-label" style="color: white;" data-i18n="web-subtitle">Web Page Subtitle:</label>
                 <input type="text" id="configSubtitle" class="input-field" maxlength="50" placeholder="PWM & RPM Monitor" style="margin-bottom: 10px;">
                 
-                <label class="control-label" style="color: white;">BLE Device Name:</label>
+                <label class="control-label" style="color: white;" data-i18n="ble-device-name">BLE Device Name:</label>
                 <input type="text" id="configBleDeviceName" class="input-field" maxlength="30" placeholder="ESP32-Motor-Control">
             </div>
             <div class="control-group">
                 <div style="display: flex; flex-direction: column; gap: 10px; height: 100%; justify-content: center;">
-                    <button onclick="loadConfiguration()" class="preset-btn" style="background: #2ecc71; border: none; color: white; padding: 12px; border-radius: 8px; cursor: pointer; font-weight: bold;">
+                    <button onclick="loadConfiguration()" class="preset-btn" style="background: #2ecc71; border: none; color: white; padding: 12px; border-radius: 8px; cursor: pointer; font-weight: bold;" data-i18n="load-configuration">
                         📥 Load Config
                     </button>
-                    <button onclick="saveConfiguration()" class="preset-btn" style="background: #e74c3c; border: none; color: white; padding: 12px; border-radius: 8px; cursor: pointer; font-weight: bold;">
+                    <button onclick="saveConfiguration()" class="preset-btn" style="background: #e74c3c; border: none; color: white; padding: 12px; border-radius: 8px; cursor: pointer; font-weight: bold;" data-i18n="save-to-eeprom">
                         💾 Save Config
                     </button>
-                    <button onclick="applyConfiguration()" class="preset-btn" style="background: #f39c12; border: none; color: white; padding: 12px; border-radius: 8px; cursor: pointer; font-weight: bold;">
+                    <button onclick="applyConfiguration()" class="preset-btn" style="background: #f39c12; border: none; color: white; padding: 12px; border-radius: 8px; cursor: pointer; font-weight: bold;" data-i18n="apply-configuration">
                         ✅ Apply Changes
                     </button>
                 </div>
@@ -711,8 +719,165 @@
             configTitle: document.getElementById('configTitle'),
             configSubtitle: document.getElementById('configSubtitle'),
             configBleDeviceName: document.getElementById('configBleDeviceName'),
-            toast: document.getElementById('toast')
+            toast: document.getElementById('toast'),
+            languageSelect: document.getElementById('languageSelect')
         };
+        
+        // Translation dictionaries
+        const translations = {
+            en: {
+                // Header
+                'wifi': 'WiFi',
+                'ble': 'BLE',
+                'not-connected': 'Not Connected',
+                
+                // Pole Pairs
+                'pole-pairs': 'Pole Pairs',
+                'pole-pairs-1': '1 pole pair',
+                'pole-pairs-n': '{n} pole pairs',
+                
+                // Duty Control
+                'pwm-duty-control': 'PWM Duty Control',
+                'duty-cycle': 'Duty Cycle (%)',
+                'step-size': 'Step Size',
+                'duty-presets': 'Duty Presets',
+                
+                // Frequency Control
+                'pwm-frequency-control': 'PWM Frequency Control',
+                'max-frequency-limit': 'Max Frequency Limit',
+                'frequency': 'Frequency (Hz)',
+                
+                // Buttons
+                'save-settings': 'Save Settings',
+                'load-settings': 'Load Settings',
+                'apply-configuration': 'Apply Configuration',
+                'load-configuration': 'Load Configuration',
+                'save-to-eeprom': 'Save to EEPROM',
+                
+                // Status Panel
+                'system-status': 'System Status',
+                'pwm-frequency': 'PWM Frequency',
+                'pwm-duty': 'PWM Duty',
+                'system-uptime': 'System Uptime',
+                'free-heap': 'Free Heap',
+                
+                // Configuration Panel
+                'configuration': 'Configuration',
+                'web-title': 'Web Title',
+                'web-subtitle': 'Web Subtitle',
+                'ble-device-name': 'BLE Device Name',
+                
+                // Toast Messages
+                'settings-saved': 'Settings saved successfully',
+                'settings-loaded': 'Settings loaded successfully',
+                'config-saved': 'Configuration saved successfully!',
+                'config-loaded': 'Configuration loaded successfully!',
+                'config-persisted': 'Configuration persisted to EEPROM!',
+                'pwm-updated': 'PWM settings updated successfully',
+                'pole-pairs-updated': 'Pole pairs updated',
+                'all-fields-required': 'All fields are required!',
+                'connection-error': 'Connection error',
+                'error-saving': 'Error saving settings',
+                'error-loading': 'Error loading settings',
+                'error-config': 'Failed to save configuration!',
+                'error-load-config': 'Failed to load configuration!',
+                'error-pwm': 'Error updating PWM settings'
+            },
+            'zh-CN': {
+                // Header
+                'wifi': 'WiFi',
+                'ble': '蓝牙',
+                'not-connected': '未连接',
+                
+                // Pole Pairs
+                'pole-pairs': '极对数',
+                'pole-pairs-1': '1 极对',
+                'pole-pairs-n': '{n} 极对',
+                
+                // Duty Control
+                'pwm-duty-control': 'PWM 占空比控制',
+                'duty-cycle': '占空比 (%)',
+                'step-size': '步进大小',
+                'duty-presets': '占空比预设',
+                
+                // Frequency Control
+                'pwm-frequency-control': 'PWM 频率控制',
+                'max-frequency-limit': '最大频率限制',
+                'frequency': '频率 (Hz)',
+                
+                // Buttons
+                'save-settings': '保存设置',
+                'load-settings': '加载设置',
+                'apply-configuration': '应用配置',
+                'load-configuration': '加载配置',
+                'save-to-eeprom': '保存到 EEPROM',
+                
+                // Status Panel
+                'system-status': '系统状态',
+                'pwm-frequency': 'PWM 频率',
+                'pwm-duty': 'PWM 占空比',
+                'system-uptime': '系统运行时间',
+                'free-heap': '可用内存',
+                
+                // Configuration Panel
+                'configuration': '配置',
+                'web-title': '网页标题',
+                'web-subtitle': '网页副标题',
+                'ble-device-name': '蓝牙设备名称',
+                
+                // Toast Messages
+                'settings-saved': '设置保存成功',
+                'settings-loaded': '设置加载成功',
+                'config-saved': '配置保存成功！',
+                'config-loaded': '配置加载成功！',
+                'config-persisted': '配置已保存到 EEPROM！',
+                'pwm-updated': 'PWM 设置更新成功',
+                'pole-pairs-updated': '极对数已更新',
+                'all-fields-required': '所有字段都是必填的！',
+                'connection-error': '连接错误',
+                'error-saving': '保存设置时出错',
+                'error-loading': '加载设置时出错',
+                'error-config': '保存配置失败！',
+                'error-load-config': '加载配置失败！',
+                'error-pwm': '更新 PWM 设置时出错'
+            }
+        };
+        
+        // Current language
+        let currentLanguage = 'en';
+        
+        // Apply language to UI
+        function applyLanguage(lang) {
+            currentLanguage = lang;
+            const t = translations[lang];
+            
+            // Update all elements with data-i18n attribute
+            document.querySelectorAll('[data-i18n]').forEach(element => {
+                const key = element.getAttribute('data-i18n');
+                if (t[key]) {
+                    element.textContent = t[key];
+                }
+            });
+            
+            // Save language preference
+            localStorage.setItem('language', lang);
+            
+            // Update language on backend
+            fetch('/api/config', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ language: lang })
+            }).catch(error => {
+                console.error('Error saving language:', error);
+            });
+        }
+        
+        // Get translated text
+        function t(key) {
+            return translations[currentLanguage][key] || key;
+        }
         
         // Initialize the application
         function init() {
@@ -721,6 +886,21 @@
             startUpdateLoop();
             loadSettings();
             loadConfiguration();
+            
+            // Load language preference
+            fetch('/api/config')
+                .then(response => response.json())
+                .then(data => {
+                    const savedLang = data.language || localStorage.getItem('language') || 'en';
+                    elements.languageSelect.value = savedLang;
+                    applyLanguage(savedLang);
+                })
+                .catch(error => {
+                    console.error('Error loading language:', error);
+                    const savedLang = localStorage.getItem('language') || 'en';
+                    elements.languageSelect.value = savedLang;
+                    applyLanguage(savedLang);
+                });
         }
         
         // Setup all event listeners
@@ -797,6 +977,11 @@
             // Save/Load buttons
             elements.saveBtn.addEventListener('click', saveSettings);
             elements.loadBtn.addEventListener('click', loadSettings);
+            
+            // Language selector
+            elements.languageSelect.addEventListener('change', () => {
+                applyLanguage(elements.languageSelect.value);
+            });
         }
         
         // Debounced update function
@@ -919,7 +1104,7 @@
                     elements.wifiStatusHeader.className = 'connection-status disconnected';
                     
                     // Show not connected
-                    elements.wifiIpHeader.textContent = 'Not Connected';
+                    elements.wifiIpHeader.textContent = t('not-connected');
                 }
                 
                 // Update BLE status
@@ -975,13 +1160,13 @@
                 const data = await response.json();
                 
                 if (data.status === 'OK') {
-                    showToast('Settings saved successfully', 'success');
+                    showToast(t('settings-saved'), 'success');
                 } else {
-                    showToast('Error saving settings', 'error');
+                    showToast(t('error-saving'), 'error');
                 }
             } catch (error) {
                 console.error('Error saving settings:', error);
-                showToast('Connection error', 'error');
+                showToast(t('connection-error'), 'error');
             }
         }
         

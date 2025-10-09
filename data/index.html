@@ -30,10 +30,24 @@
         }
         
         .header {
-            text-align: center;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
             margin-bottom: 30px;
             padding-bottom: 20px;
             border-bottom: 2px solid #e0e0e0;
+        }
+        
+        .header-content {
+            text-align: center;
+            flex: 1;
+        }
+        
+        .wifi-status-header {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-width: 120px;
         }
         
         .title {
@@ -361,8 +375,17 @@
 <body>
     <div class="container">
         <div class="header">
-            <h1 class="title" id="pageTitle">ESP32 Motor Control</h1>
-            <p class="subtitle" id="pageSubtitle">PWM & RPM Monitor</p>
+            <div class="header-content">
+                <h1 class="title" id="pageTitle">ESP32 Motor Control</h1>
+                <p class="subtitle" id="pageSubtitle">PWM & RPM Monitor</p>
+            </div>
+            <div class="wifi-status-header">
+                <div class="status-value">
+                    <span class="connection-status disconnected" id="wifiStatusHeader"></span>
+                    <span id="wifiTextHeader">Disconnected</span>
+                </div>
+                <div class="status-label" style="font-size: 0.9em; color: #7f8c8d;">WiFi Status</div>
+            </div>
         </div>
         
         <div class="rpm-display">
@@ -387,13 +410,15 @@
                 </div>
                 
                 <div class="control-group">
-                    <label class="control-label">Frequency (Hz)</label>
+                    <div class="input-group">
+                        <label class="control-label">Frequency (Hz)</label>
+                        <input type="number" class="number-input" id="freqInput" min="10" max="500000" value="10000">
+                    </div>
                     <div class="input-group">
                         <button class="btn btn-secondary btn-small" id="freqDownBtn">-</button>
                         <input type="range" class="slider" id="freqSlider" min="10" max="100000" value="10000">
                         <button class="btn btn-secondary btn-small" id="freqUpBtn">+</button>
                     </div>
-                    <input type="number" class="number-input" id="freqInput" min="10" max="500000" value="10000">
                 </div>
                 
                 <div class="control-group">
@@ -411,13 +436,15 @@
                 <h3 class="panel-title">PWM Duty Control</h3>
                 
                 <div class="control-group">
-                    <label class="control-label">Duty Cycle (%)</label>
+                    <div class="input-group">
+                        <label class="control-label">Duty Cycle (%)</label>
+                        <input type="number" class="number-input" id="dutyInput" min="0" max="100" value="0" step="0.1">
+                    </div>
                     <div class="input-group">
                         <button class="btn btn-secondary btn-small" id="dutyDownBtn">-</button>
                         <input type="range" class="slider" id="dutySlider" min="0" max="100" value="0" step="0.1">
                         <button class="btn btn-secondary btn-small" id="dutyUpBtn">+</button>
                     </div>
-                    <input type="number" class="number-input" id="dutyInput" min="0" max="100" value="0" step="0.1">
                 </div>
                 
                 <div class="control-group">
@@ -545,6 +572,8 @@
             statusUptime: document.getElementById('statusUptime'),
             wifiStatus: document.getElementById('wifiStatus'),
             wifiText: document.getElementById('wifiText'),
+            wifiStatusHeader: document.getElementById('wifiStatusHeader'),
+            wifiTextHeader: document.getElementById('wifiTextHeader'),
             statusHeap: document.getElementById('statusHeap'),
             pageTitle: document.getElementById('pageTitle'),
             pageSubtitle: document.getElementById('pageSubtitle'),
@@ -711,9 +740,13 @@
                 if (data.wifiConnected) {
                     elements.wifiStatus.className = 'connection-status connected';
                     elements.wifiText.textContent = 'Connected';
+                    elements.wifiStatusHeader.className = 'connection-status connected';
+                    elements.wifiTextHeader.textContent = 'Connected';
                 } else {
                     elements.wifiStatus.className = 'connection-status disconnected';
                     elements.wifiText.textContent = 'Disconnected';
+                    elements.wifiStatusHeader.className = 'connection-status disconnected';
+                    elements.wifiTextHeader.textContent = 'Disconnected';
                 }
                 
                 // Update page title and subtitle

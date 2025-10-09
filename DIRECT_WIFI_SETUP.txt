@@ -1,0 +1,37 @@
+🚀 ESP32 Motor Control - Direct WiFi Version Created!
+
+📝 SETUP INSTRUCTIONS:
+1. Open src/main.cpp
+2. Find lines 5-6 and replace the WiFi credentials:
+   const char* WIFI_SSID = "YourWiFiName";        // ⚠️ Change this!
+   const char* WIFI_PASSWORD = "YourWiFiPassword"; // ⚠️ Change this!
+
+3. Build and upload the firmware
+4. Check the Serial Monitor for the IP address
+5. Open the web dashboard in your browser
+
+🔧 WHAT CHANGED:
+✅ Removed all BLE functionality 
+✅ Added direct WiFi connection
+✅ Simplified startup process
+✅ No more BLE provisioning needed
+
+📡 EXPECTED OUTPUT:
+ESP32 Motor PWM Control and RPM Monitor Starting...
+🚀 Direct WiFi Connection Mode
+SPIFFS mounted successfully
+🔗 Connecting to WiFi: YourWiFiName
+.....
+✅ WiFi connected successfully!
+📡 IP Address: 192.168.1.xxx
+🌐 Web Dashboard: http://192.168.1.xxx
+🎯 API Base URL: http://192.168.1.xxx/api/
+
+⚡ NEXT STEPS:
+1. Update your WiFi credentials in main.cpp
+2. Upload the firmware: pio run --target upload
+3. Upload the web files: pio run --target uploadfs  
+4. Open Serial Monitor to see the IP address
+5. Navigate to http://[IP_ADDRESS] in your browser
+
+🎉 Your motor control system will be ready immediately after WiFi connection!

@@ -1,0 +1,689 @@
+#include <Arduino.h>
+#include <WiFi.h>
+#include <WebServer.h>
+#include <ArduinoJson.h>
+#include <Preferences.h>
+#include <driver/pcnt.h>
+#include <driver/ledc.h>
+#include <SPIFFS.h>
+#include "ble_provisioning.h"
+
+// ⚠️ WiFi credentials - Replace with your actual values
+const char* WIFI_SSID = "billcat";        
+const char* WIFI_PASSWORD = "0972156072"; 
+
+// Pin definitions
+#define PWM_OUTPUT_PIN      12    // PWM output to motor driver
+#define RPM_INPUT_PIN       13    // Tachometer input from motor
+#define STATUS_LED_PIN      2     // Built-in LED for status
+
+// PWM Configuration
+#define PWM_CHANNEL         LEDC_CHANNEL_0
+#define PWM_TIMER           LEDC_TIMER_0
+#define PWM_MODE            LEDC_LOW_SPEED_MODE
+#define PWM_RESOLUTION      LEDC_TIMER_10_BIT
+#define PWM_MAX_DUTY        1023  // 2^10 - 1
+
+// RPM Measurement Configuration
+#define PCNT_UNIT           PCNT_UNIT_0
+#define PCNT_COUNT_CHANNEL  PCNT_CHANNEL_0
+#define RPM_UPDATE_INTERVAL 100   // milliseconds
+
+// Default Settings
+#define DEFAULT_FREQUENCY   10000 // Hz
+#define DEFAULT_DUTY        0     // %
+#define DEFAULT_POLE_PAIRS  1
+#define DEFAULT_MAX_FREQ    100000 // Hz
+
+// Structure for motor settings
+struct MotorSettings {
+    uint32_t frequency = DEFAULT_FREQUENCY;
+    float duty = DEFAULT_DUTY;
+    uint8_t polePairs = DEFAULT_POLE_PAIRS;
+    uint32_t maxFrequency = DEFAULT_MAX_FREQ;
+    String title = "ESP32 Motor Control";
+    String subtitle = "PWM & RPM Monitor";
+};
+
+// Forward declarations
+void setupPreferences();
+void setupPWM();
+void setupRPMCounter();
+void setupBLEProvisioning();
+void setupWiFiFromBLE(String ssid, String password);
+void setupWebServer();
+void setPWMFrequency(uint32_t frequency);
+void setPWMDuty(float duty);
+void updateRPM();
+void saveSettings();
+void loadSettings();
+String getSystemUptime();
+String getSystemStatus();
+void onBLECredentialsReceived(String ssid, String password);
+void onBLEProvisioningComplete();
+
+// System States
+enum SystemState {
+    SYSTEM_BLE_PROVISIONING,
+    SYSTEM_WIFI_CONNECTING,
+    SYSTEM_WIFI_CONNECTED,
+    SYSTEM_RUNNING
+};
+
+// Global variables
+MotorSettings motorSettings;
+WebServer server(80);
+Preferences preferences;
+volatile int16_t pulseCount = 0;
+volatile uint32_t lastPulseTime = 0;
+volatile uint32_t pulseInterval = 0;
+float currentRPM = 0.0;
+uint32_t systemStartTime = 0;
+bool wifiConnected = false;
+SystemState currentSystemState = SYSTEM_BLE_PROVISIONING;
+
+// Timers
+unsigned long lastRPMUpdate = 0;
+unsigned long lastStatusUpdate = 0;
+
+void setup() {
+    Serial.begin(115200);
+    delay(1000);
+    Serial.println("=== ESP32 Motor PWM Control and RPM Monitor ===");
+    Serial.println("� BLE Provisioning Mode");
+    
+    systemStartTime = millis();
+    
+    // Initialize SPIFFS
+    Serial.println("Initializing SPIFFS...");
+    if (!SPIFFS.begin(true)) {
+        Serial.println("❌ SPIFFS mount failed");
+        return;
+    }
+    Serial.println("✅ SPIFFS mounted successfully");
+    
+    // Initialize hardware
+    pinMode(STATUS_LED_PIN, OUTPUT);
+    digitalWrite(STATUS_LED_PIN, LOW);
+    Serial.println("✅ Hardware pins initialized");
+    
+    // Setup components
+    Serial.println("Setting up preferences...");
+    setupPreferences();
+    
+    Serial.println("Loading settings...");
+    loadSettings();
+    
+    Serial.println("Setting up PWM...");
+    setupPWM();
+    
+    Serial.println("Setting up RPM counter...");
+    setupRPMCounter();
+    
+    // Start BLE provisioning
+    Serial.println("Setting up BLE provisioning...");
+    setupBLEProvisioning();
+    
+    Serial.println("🎉 System initialized - waiting for BLE provisioning!");
+    Serial.println("📱 Use BLE app to connect and provide WiFi credentials");
+}
+
+void loop() {
+    unsigned long currentTime = millis();
+    
+    // Handle different system states
+    switch (currentSystemState) {
+        case SYSTEM_BLE_PROVISIONING:
+            // Process BLE provisioning
+            bleProvisioning.loop();
+            
+            // Update status LED - slow blink for BLE mode
+            if (currentTime - lastStatusUpdate >= 1000) {
+                digitalWrite(STATUS_LED_PIN, !digitalRead(STATUS_LED_PIN));
+                lastStatusUpdate = currentTime;
+            }
+            break;
+            
+        case SYSTEM_WIFI_CONNECTING:
+            // WiFi connection in progress - fast blink
+            if (currentTime - lastStatusUpdate >= 200) {
+                digitalWrite(STATUS_LED_PIN, !digitalRead(STATUS_LED_PIN));
+                lastStatusUpdate = currentTime;
+            }
+            break;
+            
+        case SYSTEM_WIFI_CONNECTED:
+        case SYSTEM_RUNNING:
+            // Handle web server requests
+            server.handleClient();
+            
+            // Update RPM reading every 100ms
+            if (currentTime - lastRPMUpdate >= RPM_UPDATE_INTERVAL) {
+                updateRPM();
+                lastRPMUpdate = currentTime;
+            }
+            
+            // Update status LED - solid on when connected and running
+            if (currentTime - lastStatusUpdate >= 500) {
+                if (wifiConnected) {
+                    digitalWrite(STATUS_LED_PIN, HIGH); // Solid on when connected
+                } else {
+                    digitalWrite(STATUS_LED_PIN, !digitalRead(STATUS_LED_PIN)); // Blink if disconnected
+                }
+                lastStatusUpdate = currentTime;
+            }
+            break;
+    }
+    
+    delay(10);
+}
+
+void setupBLEProvisioning() {
+    // Setup BLE provisioning callbacks
+    bleProvisioning.setOnCredentialsReceived(onBLECredentialsReceived);
+    bleProvisioning.setOnProvisioningComplete(onBLEProvisioningComplete);
+    
+    // Start BLE provisioning
+    if (bleProvisioning.begin()) {
+        currentSystemState = SYSTEM_BLE_PROVISIONING;
+        Serial.println("✅ BLE Provisioning started successfully");
+    } else {
+        Serial.println("❌ BLE Provisioning failed to start");
+        // Could fallback to direct WiFi here if needed
+    }
+}
+
+void onBLECredentialsReceived(String ssid, String password) {
+    Serial.printf("📡 Attempting WiFi connection with credentials from BLE\n");
+    Serial.printf("🔗 SSID: %s\n", ssid.c_str());
+    
+    currentSystemState = SYSTEM_WIFI_CONNECTING;
+    setupWiFiFromBLE(ssid, password);
+}
+
+void setupWiFiFromBLE(String ssid, String password) {
+    Serial.printf("🔗 Connecting to WiFi: %s\n", ssid.c_str());
+    
+    WiFi.begin(ssid.c_str(), password.c_str());
+    
+    int attempts = 0;
+    while (WiFi.status() != WL_CONNECTED && attempts < 30) {
+        delay(500);
+        Serial.print(".");
+        attempts++;
+        
+        // Check if we should abort (in case BLE wants to try different credentials)
+        if (attempts % 10 == 0) {
+            bleProvisioning.loop(); // Allow BLE to process during connection
+        }
+    }
+    
+    if (WiFi.status() == WL_CONNECTED) {
+        wifiConnected = true;
+        currentSystemState = SYSTEM_WIFI_CONNECTED;
+        
+        Serial.printf("\n✅ WiFi connected successfully!\n");
+        Serial.printf("📡 IP Address: %s\n", WiFi.localIP().toString().c_str());
+        Serial.printf("🌐 Web Dashboard: http://%s\n", WiFi.localIP().toString().c_str());
+        
+        // Notify BLE of successful connection
+        bleProvisioning.setConnectionStatus(true);
+        
+        setupWebServer();
+        
+        Serial.println("\n🎉 Motor Control System Ready!");
+        Serial.println("📱 BLE will transition to web dashboard mode shortly");
+    } else {
+        Serial.println("\n❌ WiFi connection failed!");
+        
+        // Notify BLE of failed connection
+        bleProvisioning.setConnectionStatus(false, "Connection failed - check credentials");
+        
+        // Stay in BLE mode for retry
+        currentSystemState = SYSTEM_BLE_PROVISIONING;
+    }
+}
+
+void onBLEProvisioningComplete() {
+    Serial.println("🔵 BLE Provisioning complete - transitioning to WiFi mode");
+    
+    // Stop BLE to free resources
+    bleProvisioning.end();
+    
+    currentSystemState = SYSTEM_RUNNING;
+    Serial.println("✅ System fully operational - BLE disabled, WiFi active");
+}
+
+void setupPreferences() {
+    preferences.begin("motor_ctrl", false);
+    Serial.println("✅ Preferences initialized");
+}
+
+void setupPWM() {
+    // Configure LEDC timer
+    ledc_timer_config_t timer_conf = {
+        .speed_mode = PWM_MODE,
+        .duty_resolution = PWM_RESOLUTION,
+        .timer_num = PWM_TIMER,
+        .freq_hz = motorSettings.frequency,
+        .clk_cfg = LEDC_AUTO_CLK
+    };
+    ledc_timer_config(&timer_conf);
+    
+    // Configure LEDC channel
+    ledc_channel_config_t channel_conf = {
+        .gpio_num = PWM_OUTPUT_PIN,
+        .speed_mode = PWM_MODE,
+        .channel = PWM_CHANNEL,
+        .timer_sel = PWM_TIMER,
+        .duty = 0,
+        .hpoint = 0
+    };
+    ledc_channel_config(&channel_conf);
+    
+    // Set initial PWM values
+    setPWMFrequency(motorSettings.frequency);
+    setPWMDuty(motorSettings.duty);
+    
+    Serial.printf("✅ PWM initialized: Freq=%d Hz, Duty=%.1f%%\n", 
+                  motorSettings.frequency, motorSettings.duty);
+}
+
+void setupRPMCounter() {
+    // Configure pulse counter
+    pcnt_config_t pcnt_config = {
+        .pulse_gpio_num = RPM_INPUT_PIN,
+        .ctrl_gpio_num = PCNT_PIN_NOT_USED,
+        .lctrl_mode = PCNT_MODE_KEEP,
+        .hctrl_mode = PCNT_MODE_KEEP,
+        .pos_mode = PCNT_COUNT_INC,
+        .neg_mode = PCNT_COUNT_DIS,
+        .counter_h_lim = 32767,
+        .counter_l_lim = -32768,
+        .unit = PCNT_UNIT,
+        .channel = PCNT_COUNT_CHANNEL
+    };
+    
+    pcnt_unit_config(&pcnt_config);
+    pcnt_counter_pause(PCNT_UNIT);
+    pcnt_counter_clear(PCNT_UNIT);
+    pcnt_counter_resume(PCNT_UNIT);
+    
+    Serial.println("✅ RPM counter initialized");
+}
+
+void setupWebServer() {
+    // Debug SPIFFS contents
+    Serial.println("🔍 Checking SPIFFS contents:");
+    File root = SPIFFS.open("/");
+    File file = root.openNextFile();
+    while (file) {
+        Serial.printf("  Found file: %s (size: %d bytes)\n", file.name(), file.size());
+        file = root.openNextFile();
+    }
+    
+    // Root path - serve index.html with improved error handling
+    server.on("/", HTTP_GET, []() {
+        Serial.println("🌐 Root path requested");
+        
+        File file = SPIFFS.open("/index.html", "r");
+        if (file && file.size() > 0) {
+            Serial.printf("✅ Serving index.html (%d bytes)\n", file.size());
+            server.sendHeader("Content-Type", "text/html");
+            server.sendHeader("Cache-Control", "no-cache");
+            server.streamFile(file, "text/html");
+            file.close();
+            return;
+        } else {
+            Serial.println("❌ index.html not found or empty, serving fallback");
+            if (file) file.close();
+            
+            // Fallback HTML page
+            String html = "<!DOCTYPE html><html><head><title>ESP32 Motor Control</title>";
+            html += "<style>body{font-family:Arial;margin:40px;} .btn{padding:10px 20px;margin:5px;background:#007cba;color:white;border:none;border-radius:4px;cursor:pointer;}</style>";
+            html += "</head><body>";
+            html += "<h1>🚀 ESP32 Motor Control System</h1>";
+            html += "<p><strong>Status:</strong> Running ✅</p>";
+            html += "<p><strong>IP Address:</strong> " + WiFi.localIP().toString() + "</p>";
+            html += "<hr><h2>Quick Test Controls:</h2>";
+            html += "<button class='btn' onclick=\"fetch('/api/pwm', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'frequency=1000&duty=25'}).then(r=>alert('PWM Set: 1kHz, 25%'))\">Set 1kHz 25%</button>";
+            html += "<button class='btn' onclick=\"fetch('/api/pwm', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'frequency=5000&duty=50'}).then(r=>alert('PWM Set: 5kHz, 50%'))\">Set 5kHz 50%</button>";
+            html += "<button class='btn' onclick=\"fetch('/api/pwm', {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'duty=0'}).then(r=>alert('PWM OFF'))\">PWM OFF</button>";
+            html += "<br><button class='btn' onclick=\"fetch('/api/status').then(r=>r.json()).then(d=>alert('Status: '+JSON.stringify(d,null,2)))\">Get Status</button>";
+            html += "<button class='btn' onclick=\"fetch('/api/rpm').then(r=>r.json()).then(d=>alert('RPM: '+d.rpm))\">Get RPM</button>";
+            html += "<hr><h2>API Endpoints:</h2>";
+            html += "<ul><li>GET <code>/api/status</code> - System status</li>";
+            html += "<li>POST <code>/api/pwm?frequency=10000&duty=50</code> - Set PWM</li>";
+            html += "<li>GET <code>/api/rpm</code> - RPM reading</li></ul>";
+            html += "</body></html>";
+            server.send(200, "text/html", html);
+        }
+    });
+    
+    // API: System Status
+    server.on("/api/status", HTTP_GET, []() {
+        server.sendHeader("Access-Control-Allow-Origin", "*");
+        server.sendHeader("Content-Type", "application/json");
+        String status = getSystemStatus();
+        server.send(200, "application/json", status);
+    });
+    
+    // API: Set PWM parameters  
+    server.on("/api/pwm", HTTP_POST, []() {
+        server.sendHeader("Access-Control-Allow-Origin", "*");
+        server.sendHeader("Content-Type", "application/json");
+        
+        bool updated = false;
+        String message = "";
+        
+        if (server.hasArg("frequency")) {
+            uint32_t freq = server.arg("frequency").toInt();
+            if (freq >= 10 && freq <= 500000) {
+                setPWMFrequency(freq);
+                updated = true;
+                message += "Frequency: " + String(freq) + "Hz ";
+            }
+        }
+        if (server.hasArg("duty")) {
+            float duty = server.arg("duty").toFloat();
+            if (duty >= 0.0 && duty <= 100.0) {
+                setPWMDuty(duty);
+                updated = true;
+                message += "Duty: " + String(duty) + "% ";
+            }
+        }
+        
+        if (updated) {
+            server.send(200, "application/json", "{\"status\":\"OK\",\"message\":\"" + message + "\"}");
+        } else {
+            server.send(400, "application/json", "{\"status\":\"ERROR\",\"message\":\"Invalid parameters\"}");
+        }
+    });
+    
+    // API: Get RPM
+    server.on("/api/rpm", HTTP_GET, []() {
+        server.sendHeader("Access-Control-Allow-Origin", "*");
+        server.sendHeader("Content-Type", "application/json");
+        
+        JsonDocument doc;
+        doc["rpm"] = currentRPM;
+        doc["polePairs"] = motorSettings.polePairs;
+        doc["frequency"] = motorSettings.frequency;
+        doc["duty"] = motorSettings.duty;
+        
+        String response;
+        serializeJson(doc, response);
+        server.send(200, "application/json", response);
+    });
+    
+    // API: Save settings
+    server.on("/api/save", HTTP_POST, []() {
+        server.sendHeader("Access-Control-Allow-Origin", "*");
+        server.sendHeader("Content-Type", "application/json");
+        
+        saveSettings();
+        server.send(200, "application/json", "{\"status\":\"OK\",\"message\":\"Settings saved to EEPROM\"}");
+    });
+    
+    // API: Load settings
+    server.on("/api/load", HTTP_POST, []() {
+        server.sendHeader("Access-Control-Allow-Origin", "*");
+        server.sendHeader("Content-Type", "application/json");
+        
+        loadSettings();
+        setPWMFrequency(motorSettings.frequency);
+        setPWMDuty(motorSettings.duty);
+        
+        JsonDocument doc;
+        doc["status"] = "OK";
+        doc["message"] = "Settings loaded from EEPROM";
+        doc["frequency"] = motorSettings.frequency;
+        doc["duty"] = motorSettings.duty;
+        doc["polePairs"] = motorSettings.polePairs;
+        doc["maxFrequency"] = motorSettings.maxFrequency;
+        
+        String response;
+        serializeJson(doc, response);
+        server.send(200, "application/json", response);
+    });
+    
+    // Handle preflight CORS requests
+    server.on("/api/pwm", HTTP_OPTIONS, []() {
+        server.sendHeader("Access-Control-Allow-Origin", "*");
+        server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+        server.sendHeader("Access-Control-Allow-Headers", "Content-Type");
+        server.send(200);
+    });
+    
+    // Static file handler - serve any file from SPIFFS
+    server.onNotFound([]() {
+        String path = server.uri();
+        Serial.printf("🔍 Requested path: %s\n", path.c_str());
+        
+        // Try to serve the file from SPIFFS
+        if (SPIFFS.exists(path)) {
+            File file = SPIFFS.open(path, "r");
+            if (file && file.size() > 0) {
+                String contentType = "text/plain";
+                if (path.endsWith(".html")) contentType = "text/html";
+                else if (path.endsWith(".css")) contentType = "text/css";
+                else if (path.endsWith(".js")) contentType = "application/javascript";
+                else if (path.endsWith(".json")) contentType = "application/json";
+                
+                Serial.printf("✅ Serving %s (%d bytes) as %s\n", path.c_str(), file.size(), contentType.c_str());
+                server.streamFile(file, contentType);
+                file.close();
+                return;
+            }
+            if (file) file.close();
+        }
+        
+        // File not found - 404 response
+        String message = "File Not Found\n\n";
+        message += "URI: " + server.uri() + "\n";
+        message += "Method: ";
+        message += (server.method() == HTTP_GET) ? "GET" : "POST";
+        message += "\n";
+        message += "Arguments: " + String(server.args()) + "\n";
+        for (uint8_t i = 0; i < server.args(); i++) {
+            message += " " + server.argName(i) + ": " + server.arg(i) + "\n";
+        }
+        Serial.printf("❌ File not found: %s\n", server.uri().c_str());
+        server.send(404, "text/plain", message);
+    });
+    
+    server.begin();
+    Serial.println("✅ Web server started");
+}
+
+void setPWMFrequency(uint32_t frequency) {
+    if (frequency < 10) frequency = 10;
+    if (frequency > 500000) frequency = 500000;
+    
+    motorSettings.frequency = frequency;
+    
+    // Use adaptive duty resolution based on frequency
+    // Higher frequencies need lower resolution to be achievable
+    ledc_timer_bit_t resolution;
+    uint32_t maxDuty;
+    
+    if (frequency > 80000) {
+        resolution = LEDC_TIMER_8_BIT;  // 8-bit for > 80kHz
+        maxDuty = (1 << 8) - 1;  // 255 for 8-bit
+    } else if (frequency > 40000) {
+        resolution = LEDC_TIMER_9_BIT;  // 9-bit for > 40kHz
+        maxDuty = (1 << 9) - 1;  // 511 for 9-bit
+    } else {
+        resolution = LEDC_TIMER_10_BIT; // 10-bit for <= 40kHz
+        maxDuty = (1 << 10) - 1; // 1023 for 10-bit
+    }
+    
+    // Configure timer with adaptive resolution
+    ledc_timer_config_t timer_config = {
+        .speed_mode = PWM_MODE,
+        .duty_resolution = resolution,
+        .timer_num = PWM_TIMER,
+        .freq_hz = frequency,
+        .clk_cfg = LEDC_AUTO_CLK
+    };
+    
+    esp_err_t result = ledc_timer_config(&timer_config);
+    if (result != ESP_OK) {
+        Serial.printf("⚠️  LEDC timer config failed: %s, trying lower resolution\n", esp_err_to_name(result));
+        // Aggressive fallback: try progressively lower resolutions
+        if (resolution > LEDC_TIMER_8_BIT) {
+            timer_config.duty_resolution = LEDC_TIMER_8_BIT;
+            maxDuty = (1 << 8) - 1;  // 255
+            result = ledc_timer_config(&timer_config);
+            resolution = LEDC_TIMER_8_BIT;
+        }
+        if (result != ESP_OK && resolution > LEDC_TIMER_7_BIT) {
+            timer_config.duty_resolution = LEDC_TIMER_7_BIT;
+            maxDuty = (1 << 7) - 1;  // 127
+            result = ledc_timer_config(&timer_config);
+            resolution = LEDC_TIMER_7_BIT;
+        }
+        if (result != ESP_OK) {
+            Serial.printf("❌ LEDC timer config still failed after fallbacks: %s\n", esp_err_to_name(result));
+        }
+    }
+    
+    // Re-apply current duty cycle with new resolution
+    uint32_t dutyValue;
+    if (motorSettings.duty >= 100.0) {
+        // For true 100%, use maxDuty + 1 if supported, else maxDuty
+        dutyValue = maxDuty;
+        // Try using maxDuty + 1 for true 100% (ESP32 sometimes supports this)
+        esp_err_t duty_result = ledc_set_duty(PWM_MODE, PWM_CHANNEL, maxDuty);
+        if (duty_result == ESP_OK) {
+            dutyValue = maxDuty;
+        }
+    } else {
+        dutyValue = (uint32_t)(motorSettings.duty * maxDuty / 100.0);
+    }
+    ledc_set_duty(PWM_MODE, PWM_CHANNEL, dutyValue);
+    ledc_update_duty(PWM_MODE, PWM_CHANNEL);
+    
+    Serial.printf("PWM frequency set to: %d Hz (resolution: %d-bit, max_duty: %d)\n", 
+                  frequency, resolution, maxDuty);
+}
+
+void setPWMDuty(float duty) {
+    if (duty < 0.0) duty = 0.0;
+    if (duty > 100.0) duty = 100.0;
+    
+    motorSettings.duty = duty;
+    
+    // Calculate max duty based on current frequency for adaptive resolution
+    uint32_t maxDuty;
+    if (motorSettings.frequency > 80000) {
+        maxDuty = (1 << 8) - 1;  // 255 for 8-bit
+    } else if (motorSettings.frequency > 40000) {
+        maxDuty = (1 << 9) - 1;  // 511 for 9-bit
+    } else {
+        maxDuty = (1 << 10) - 1; // 1023 for 10-bit
+    }
+    
+    uint32_t dutyValue;
+    
+    if (duty >= 100.0) {
+        // For true 100% duty cycle, set pin to constant HIGH
+        // First detach LEDC from the pin
+        ledc_stop(PWM_MODE, PWM_CHANNEL, 1);  // Stop and set HIGH
+        pinMode(PWM_OUTPUT_PIN, OUTPUT);
+        digitalWrite(PWM_OUTPUT_PIN, HIGH);
+        dutyValue = maxDuty;
+        Serial.printf("PWM duty set to: %.1f%% (GPIO constant HIGH for true 100%%)\n", duty);
+    } else if (duty <= 0.0) {
+        // For 0% duty cycle, set pin to constant LOW
+        ledc_stop(PWM_MODE, PWM_CHANNEL, 0);  // Stop and set LOW
+        pinMode(PWM_OUTPUT_PIN, OUTPUT);
+        digitalWrite(PWM_OUTPUT_PIN, LOW);
+        dutyValue = 0;
+        Serial.printf("PWM duty set to: %.1f%% (GPIO constant LOW for 0%%)\n", duty);
+    } else {
+        // For all other duty cycles, use normal LEDC PWM
+        // Re-attach LEDC to the pin if it was detached
+        ledc_channel_config_t channel_config = {
+            .gpio_num = PWM_OUTPUT_PIN,
+            .speed_mode = PWM_MODE,
+            .channel = PWM_CHANNEL,
+            .timer_sel = PWM_TIMER,
+            .duty = 0,
+            .hpoint = 0
+        };
+        ledc_channel_config(&channel_config);
+        
+        dutyValue = (uint32_t)(duty * maxDuty / 100.0);
+        ledc_set_duty(PWM_MODE, PWM_CHANNEL, dutyValue);
+        ledc_update_duty(PWM_MODE, PWM_CHANNEL);
+        Serial.printf("PWM duty set to: %.1f%% (value: %d, max: %d)\n", duty, dutyValue, maxDuty);
+    }
+}
+
+void updateRPM() {
+    int16_t count;
+    pcnt_get_counter_value(PCNT_UNIT, &count);
+    pcnt_counter_clear(PCNT_UNIT);
+    
+    // Calculate frequency in Hz
+    float frequency = (float)count * (1000.0 / RPM_UPDATE_INTERVAL);
+    
+    // Calculate RPM based on pole pairs
+    currentRPM = (frequency * 60.0) / (float)motorSettings.polePairs;
+    
+    if (currentRPM < 0) currentRPM = 0;
+}
+
+void saveSettings() {
+    preferences.putUInt("frequency", motorSettings.frequency);
+    preferences.putFloat("duty", motorSettings.duty);
+    preferences.putUChar("polePairs", motorSettings.polePairs);
+    preferences.putUInt("maxFreq", motorSettings.maxFrequency);
+    preferences.putString("title", motorSettings.title);
+    preferences.putString("subtitle", motorSettings.subtitle);
+    
+    Serial.println("Settings saved to EEPROM");
+}
+
+void loadSettings() {
+    motorSettings.frequency = preferences.getUInt("frequency", DEFAULT_FREQUENCY);
+    motorSettings.duty = preferences.getFloat("duty", DEFAULT_DUTY);
+    motorSettings.polePairs = preferences.getUChar("polePairs", DEFAULT_POLE_PAIRS);
+    motorSettings.maxFrequency = preferences.getUInt("maxFreq", DEFAULT_MAX_FREQ);
+    motorSettings.title = preferences.getString("title", "ESP32 Motor Control");
+    motorSettings.subtitle = preferences.getString("subtitle", "PWM & RPM Monitor");
+    
+    Serial.printf("✅ Settings loaded: Freq=%d, Duty=%.1f, Poles=%d\n",
+                  motorSettings.frequency, motorSettings.duty, motorSettings.polePairs);
+}
+
+String getSystemUptime() {
+    uint32_t uptime = (millis() - systemStartTime) / 1000;
+    uint32_t hours = uptime / 3600;
+    uint32_t minutes = (uptime % 3600) / 60;
+    uint32_t seconds = uptime % 60;
+    
+    return String(hours) + ":" + 
+           (minutes < 10 ? "0" : "") + String(minutes) + ":" +
+           (seconds < 10 ? "0" : "") + String(seconds);
+}
+
+String getSystemStatus() {
+    JsonDocument doc;
+    
+    doc["frequency"] = motorSettings.frequency;
+    doc["duty"] = motorSettings.duty;
+    doc["polePairs"] = motorSettings.polePairs;
+    doc["maxFrequency"] = motorSettings.maxFrequency;
+    doc["rpm"] = currentRPM;
+    doc["uptime"] = getSystemUptime();
+    doc["wifiConnected"] = wifiConnected;
+    doc["freeHeap"] = ESP.getFreeHeap();
+    doc["title"] = motorSettings.title;
+    doc["subtitle"] = motorSettings.subtitle;
+    
+    String output;
+    serializeJson(doc, output);
+    return output;
+}

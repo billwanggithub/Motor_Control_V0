@@ -1,0 +1,118 @@
+# ESP32 PWM + RPM + WiFi Control Specification
+
+## Project Title
+
+**ESP32 Motor PWM Control and RPM Monitor with WiFi Interface**
+
+## Goal
+
+Develop firmware for an ESP32-WROOM-32 that:
+
+1. Generates a PWM signal to control a motor driver (variable frequency and duty cycle).
+2. Reads a tachometer input to calculate motor RPM based on selected pole pairs.
+3. Provides a WiFi control interface (via web page or REST API) to set PWM parameters and read RPM values.
+
+## Hardware Kit
+
+ESP32-WROOM-32
+| Component  | Description                                                   | Notes                            |
+| ---------- | ------------------------------------------------------------- | -------------------------------- |
+| PWM Output | PWM signal to motor driver                                    | Controlled using LEDC or MCPWM   |
+| RPM Input  | Frequency input from motor tachometer (Hall sensor / encoder) | Input-only pin                   |
+| WiFi       | Built-in                                                      | Used for web or REST API control |
+| Status LED | Optional indicator                                            | WiFi and update status           |
+
+### Pin Assignments
+- **PWM Output**: GPIO 12 (Motor driver control)
+- **RPM Input**: GPIO 13 (Tachometer/encoder input)
+- **Status LED**: GPIO 2 (Built-in LED)
+
+## Functional Requirements
+
+### PWM Output Control
+
+* Adjustable frequency range: **10 Hz – 500 kHz**.
+* Adjustable duty cycle: **0–100%**.
+* Changes must apply immediately after new commands are received.
+* Implemented adaptive duty resolution based on frequency
+* Check the 100% duty setting is real 100% duty output
+
+### RPM Measurement
+
+* Use interrupt-based or hardware pulse counter for input.
+* Pole pairs selectable via software (range: 1–12).
+* Measure input frequency in Hz.
+* Calculate RPM using:
+  ```
+  RPM = (Frequency * 60) / PolePairs
+  ```
+* Update RPM reading every **100 ms**.
+
+### BLE, WiFi Control
+
+* BLE-based credential provisioning for initial setup
+* Enable BLE and Disable WiFi/Web server at power up
+* WiFi SSID and password received via BLE 
+* BLE will feedback the SSID, password success
+* After BLE feedback, connect to WIFI and start the WEB server
+
+## Interactive Dashboard Features
+
+The web interface shall provide a comprehensive motor control dashboard with the following components:
+
+### Title and subtitle
+
+* configurable
+
+### RPM Display
+
+* Positioned on the most top.
+* Large, prominent RPM value display with 1 decimal precision
+* Real-time updates via automatic polling
+* Visual emphasis with color-coded display
+* Smooth value transitions to prevent flickering
+
+### PWM Frequency Control
+
+* Dropdown selector for maximum frequency limits (1kHz, 10kHz, 50kHz, 100kHz, 500kHz) for slider and Numeric input range limit
+* Slider control for real-time frequency adjustment(0~ 500KHz).
+* Numeric input field for precise frequency entry .
+* Up, Down Button for frequency aadjustment. 
+* a step size comobox drop down list for frequency step selection. The steps are 1,10,100. 
+* The step size of Up, Down Button and slider is controlled by the step size comobox
+* Real-time synchronization between slider and input field
+* Debounced to prevent excessive API calls
+* When power up, the default freqiency 1s 10000KHz if eeprom is blank or read from eeprom if saved.
+
+### PWM Duty Control
+
+* Slider control for real-time duty adjustment (1-100).
+* Numeric input field for precise duty entry .
+* Up, Down Button for duty aadjustment. 
+* a step size comobox drop down list for duty step selection. The steps are 0.1,1,5,10. 
+* a group of duty preset buttons arranged by 2 rows and 3 columns. The Setting are 0, 10, 25, 50, 75, 100.
+* The step size of Up, Down Button and slider is controlled by the step size comobox
+* Real-time synchronization between slider and input field
+* Debounced to prevent excessive API calls
+* When power up, the default duty is 0 Don't save duty to eeprom.
+
+#### Settings Management
+- **Save**: Stores frequency, duty, max frequency, pole pairs to EEPROM
+- **Load**: Restores saved settings from EEPROM
+- **Default Values**: 10kHz frequency, 0% duty on power-up
+
+## System Status Panel
+* Current PWM frequency and duty cycle display
+* Active pole pairs and max frequency configuration
+* System uptime counter with formatted display (HH:MM:SS)
+* WiFi connection status indicator
+* Real-time connection status with pulse animations
+* Live update indicator showing communication status
+
+## Visual Feedback System
+* Real-time input validation with color-coded borders
+* Pending/updating/success states for all controls
+* Smooth animations for value changes
+* Error messaging for invalid configurations
+* Loading indicators during API calls
+* Success/error toast notifications

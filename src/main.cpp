@@ -44,6 +44,8 @@ struct MotorSettings {
     String title = "GMT Motor Control";
     String subtitle = "PWM Control & RPM Monitor";
     String bleDeviceName = "GMT_Motor_BLE";
+    float dutyStepSize = 1.0;      // Default duty step: 1%
+    uint32_t freqStepSize = 10;    // Default frequency step: 10 Hz
 };
 
 // Forward declarations
@@ -468,6 +470,8 @@ void setupWebServer() {
         doc["duty"] = motorSettings.duty;
         doc["polePairs"] = motorSettings.polePairs;
         doc["maxFrequency"] = motorSettings.maxFrequency;
+        doc["dutyStepSize"] = motorSettings.dutyStepSize;
+        doc["freqStepSize"] = motorSettings.freqStepSize;
         
         String response;
         serializeJson(doc, response);
@@ -502,6 +506,8 @@ void setupWebServer() {
         doc["title"] = motorSettings.title;
         doc["subtitle"] = motorSettings.subtitle;
         doc["bleDeviceName"] = motorSettings.bleDeviceName;
+        doc["dutyStepSize"] = motorSettings.dutyStepSize;
+        doc["freqStepSize"] = motorSettings.freqStepSize;
         
         String response;
         serializeJson(doc, response);
@@ -542,12 +548,30 @@ void setupWebServer() {
             }
         }
         
+        if (doc["dutyStepSize"].is<float>()) {
+            float newDutyStep = doc["dutyStepSize"].as<float>();
+            if (newDutyStep > 0 && newDutyStep <= 100.0) {
+                motorSettings.dutyStepSize = newDutyStep;
+                changed = true;
+            }
+        }
+        
+        if (doc["freqStepSize"].is<int>()) {
+            uint32_t newFreqStep = doc["freqStepSize"].as<int>();
+            if (newFreqStep > 0 && newFreqStep <= 100000) {
+                motorSettings.freqStepSize = newFreqStep;
+                changed = true;
+            }
+        }
+        
         JsonDocument response;
         response["status"] = "OK";
         response["message"] = changed ? "Configuration updated" : "No valid changes";
         response["title"] = motorSettings.title;
         response["subtitle"] = motorSettings.subtitle;
         response["bleDeviceName"] = motorSettings.bleDeviceName;
+        response["dutyStepSize"] = motorSettings.dutyStepSize;
+        response["freqStepSize"] = motorSettings.freqStepSize;
         
         String responseStr;
         serializeJson(response, responseStr);
@@ -757,6 +781,8 @@ void saveSettings() {
     preferences.putString("title", motorSettings.title);
     preferences.putString("subtitle", motorSettings.subtitle);
     preferences.putString("bleDeviceName", motorSettings.bleDeviceName);
+    preferences.putFloat("dutyStep", motorSettings.dutyStepSize);
+    preferences.putUInt("freqStep", motorSettings.freqStepSize);
     
     Serial.println("Settings saved to EEPROM");
 }
@@ -769,6 +795,8 @@ void loadSettings() {
     motorSettings.title = preferences.getString("title", "GMT Motor Control");
     motorSettings.subtitle = preferences.getString("subtitle", "PWM Control & RPM Monitor");
     motorSettings.bleDeviceName = preferences.getString("bleDeviceName", "GMT_Motor_BLE");
+    motorSettings.dutyStepSize = preferences.getFloat("dutyStep", 1.0);
+    motorSettings.freqStepSize = preferences.getUInt("freqStep", 10);
     
     Serial.printf("✅ Settings loaded: Freq=%d, Duty=%.1f, Poles=%d\n",
                   motorSettings.frequency, motorSettings.duty, motorSettings.polePairs);

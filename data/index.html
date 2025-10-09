@@ -769,6 +769,21 @@
             // Pole pairs selection
             elements.polePairsSelect.addEventListener('change', updatePolePairs);
             
+            // Step size changes
+            elements.dutyStepSelect.addEventListener('change', () => {
+                const stepSize = parseFloat(elements.dutyStepSelect.value);
+                elements.dutySlider.step = stepSize;
+                elements.dutyInput.step = stepSize;
+                updateStepSizes();
+            });
+            
+            elements.freqStepSelect.addEventListener('change', () => {
+                const stepSize = parseFloat(elements.freqStepSelect.value);
+                elements.freqSlider.step = stepSize;
+                elements.freqInput.step = stepSize;
+                updateStepSizes();
+            });
+            
             // Preset buttons
             document.querySelectorAll('.preset-btn').forEach(btn => {
                 btn.addEventListener('click', () => {
@@ -930,6 +945,26 @@
             }
         }
         
+        // Update step sizes on the backend
+        async function updateStepSizes() {
+            try {
+                const config = {
+                    dutyStepSize: parseFloat(elements.dutyStepSelect.value),
+                    freqStepSize: parseInt(elements.freqStepSelect.value)
+                };
+                
+                await fetch('/api/config', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify(config)
+                });
+            } catch (error) {
+                console.error('Error updating step sizes:', error);
+            }
+        }
+        
         // Save settings to EEPROM
         async function saveSettings() {
             try {
@@ -967,6 +1002,18 @@
                     elements.dutyInput.value = data.duty;
                     elements.maxFreqSelect.value = data.maxFrequency;
                     elements.polePairsSelect.value = data.polePairs;
+                    
+                    // Update step sizes if available
+                    if (data.dutyStepSize !== undefined) {
+                        elements.dutyStepSelect.value = data.dutyStepSize;
+                        elements.dutySlider.step = data.dutyStepSize;
+                        elements.dutyInput.step = data.dutyStepSize;
+                    }
+                    if (data.freqStepSize !== undefined) {
+                        elements.freqStepSelect.value = data.freqStepSize;
+                        elements.freqSlider.step = data.freqStepSize;
+                        elements.freqInput.step = data.freqStepSize;
+                    }
                     
                     updateMaxFrequencyLimit();
                     showToast('Settings loaded successfully', 'success');

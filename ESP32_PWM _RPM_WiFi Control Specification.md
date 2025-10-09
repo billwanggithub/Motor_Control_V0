@@ -81,7 +81,8 @@ Positioned on right of the Max Frequency Limit label.
 * Slider control for real-time frequency adjustment(0~ 500KHz).
 * Numeric input field for precise frequency entry . Positioned just on right of frequency label.
 * Up, Down Button for frequency aadjustment. 
-* a step size comobox drop down list for frequency step selection. The steps are 1,10,100. 
+* a frequency step size comobox drop down list for frequency step selection. The steps are 1,10,100.  Positioned on right of the label.
+* the step size group must positioned on right of frequency Numeric input .
 * The step size of Up, Down Button and slider is controlled by the step size comobox
 * Real-time synchronization between slider and input field
 * Debounced to prevent excessive API calls
@@ -92,12 +93,19 @@ Positioned on right of the Max Frequency Limit label.
 * Slider control for real-time duty adjustment (1-100).
 * Numeric input field for precise duty entry . Positioned just on right of duty cycle label.
 * Up, Down Button for duty aadjustment. 
-* a step size comobox drop down list for duty step selection. The steps are 0.1,1,5,10. 
+* a step size comobox drop down list for duty step selection. The steps are 0.1,1,5,10. Positioned on right of the label.
+* the duty step size group must positioned on right of duty Numeric input .
 * a group of duty preset buttons arranged by 2 rows and 3 columns. The Setting are 0, 10, 25, 50, 75, 100.
 * The step size of Up, Down Button and slider is controlled by the step size comobox
 * Real-time synchronization between slider and input field
 * Debounced to prevent excessive API calls
 * When power up, the default duty is 0 Don't save duty to eeprom.
+
+## PWM control group
+
+* The position of duty controls must positioned right below the RPM display
+* The position of frequency controls must positioned right below duty controls
+* The Duty controls and frequency controls are group together and seperated by box
 
 #### Settings Management
 - **Save**: Stores frequency, duty, max frequency, pole pairs to EEPROM

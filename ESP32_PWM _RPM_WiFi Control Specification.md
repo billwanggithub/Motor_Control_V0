@@ -1,5 +1,30 @@
 # ESP32 PWM + RPM + WiFi Control Specification
 
+---
+## ⚠️ IMPORTANT AI AGENT INSTRUCTIONS ⚠️
+
+**READ THIS SECTION FIRST before making any code changes to avoid common mistakes:**
+
+### Critical Implementation Notes:
+1. **Component Positioning**: Follow the exact layout specified in "Interactive Dashboard Features" section - positions are precisely defined and must not be altered
+2. **Pole Pairs Location**: MUST be positioned **above** RPM display with horizontal layout (label left, combobox right)
+3. **PWM Duty Edge Cases**: Implement special handling for 0% (constant LOW) and 100% (constant HIGH) duty cycles
+4. **API Response Format**: Backend uses `{success: true/false}` format, frontend expects `data.success` (not `data.status`)
+5. **Settings Management**: Save/Load functionality affects frequency, duty, max frequency, and pole pairs - test thoroughly via serial monitor
+6. **Default Values**: Frequency defaults to 10kHz, duty defaults to 0%, pole pairs default to 2
+7. **File Upload Sequence**: Always upload firmware first (`pio run --target upload`), then filesystem (`pio run --target uploadfs`)
+8. **CSS Layout**: Use flexbox for horizontal layouts, avoid breaking existing positioning when adding new features
+9. **JavaScript API Calls**: Include proper error handling and response validation for all API endpoints
+10. **Serial Monitor**: Use `pio device monitor --baud 115200` to verify functionality after uploads
+
+### Common Mistakes to Avoid:
+- ❌ Don't break save/load functionality when modifying settings
+- ❌ Don't use PWM hardware for 0% or 100% duty cycles
+- ❌ Don't modify component positions without checking specification
+- ❌ Don't forget to upload both firmware and filesystem after changes
+
+---
+
 ## Project Title
 
 **ESP32 Motor PWM Control and RPM Monitor with WiFi Interface**

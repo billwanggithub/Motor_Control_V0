@@ -126,79 +126,174 @@ ESP32-WROOM-32
 
 The web interface shall provide a comprehensive motor control dashboard with the following components:
 
-### Title and subtitle
+### Header Section
 
-* Title and subtitle on the top most
-* WiFi connection status indicator on the right of Title and subtitle block
+#### Title and Subtitle
+* Positioned at the very top of the dashboard
+* Large, customizable title (default: "GMT Motor Control")
+* Subtitle below title (default: "PWM Control & RPM Monitor")
+* Both title and subtitle can be customized via Configuration Panel
+* Font size: Title 3em, Subtitle 1.5em
+
+#### Connection Status Group
+* Positioned directly below the title/subtitle block
+* Horizontal layout with two status indicators side by side:
+  * **WiFi Status**: Shows connection status with colored indicator (● green=connected, red=disconnected)
+    - Displays IP address when connected (e.g., "WiFi ● 192.168.0.107")
+    - Shows "Not Connected" when disconnected
+  * **BLE Status**: Shows Bluetooth connection status with colored indicator
+    - Displays BLE device name
+* Label on left, status indicator and value on right
+* Real-time updates via status polling
+
+### Pole Pairs Section
+
+* Positioned above RPM display
+* Horizontal layout: label on left, dropdown selector on right
+* Dropdown options: 1–12 pole pairs
+* Default value: 1 pole pair
+* Immediately affects RPM calculation
+* Value saved to EEPROM with Save Settings button
 
 ### RPM Display
 
-* Positioned right below the Title and subtitle block .
-* Large, prominent RPM value display with 1 decimal precision
-* Real-time updates via automatic polling
-* Visual emphasis with color-coded display
+* Positioned right below the Pole Pairs section
+* Large, prominent circular display with gradient background
+* Shows current RPM value with 1 decimal precision
+* Font size: 4em for high visibility
+* Real-time updates every 100ms via automatic polling
 * Smooth value transitions to prevent flickering
+* Color-coded background: gradient from cyan to blue
 
-### Pole Pairs
+### PWM Duty Control Panel
 
-* a combobox is to select the pole pairs. The items are 1~12
-* positioned above RPM display. The combobox is positioned of right of the pole pairs label.
+* Positioned right below the RPM display
+* Contained in a bordered panel with title "PWM Duty Control"
+* Components arranged vertically:
+  1. **Duty Cycle Input**: Numeric input field with label "Duty Cycle (%)"
+     - Range: 0-100%
+     - Step: 0.1% (adjustable)
+     - Positioned on right of label
+  2. **Slider Control**: Horizontal slider with +/- buttons
+     - Range: 0-100%
+     - Positioned between decrease (-) and increase (+) buttons
+     - Real-time synchronization with numeric input
+  3. **Step Size Control**: Dropdown positioned directly below slider
+     - Label: "Step Size" (horizontal layout)
+     - Options: 0.1%, 1%, 5%, 10%
+     - Default: 1%
+     - Controls increment/decrement buttons and slider step
+     - Saved to EEPROM for persistence
+  4. **Duty Presets**: Grid of 6 preset buttons (2 rows × 3 columns)
+     - Values: 0%, 10%, 25%, 50%, 75%, 100%
+     - One-click preset application
+* Debounced updates (300ms) to prevent excessive API calls
+* Default duty on power-up: 0%
 
-### PWM Frequency Control
+### PWM Frequency Control Panel
 
-* Dropdown selector for maximum frequency limits (1kHz, 10kHz, 50kHz, 100kHz, 500kHz) for slider and Numeric input range limit. 
-Positioned on right of the Max Frequency Limit label.
-* Slider control for real-time frequency adjustment(0~ 500KHz).
-* Numeric input field for precise frequency entry . Positioned just on right of frequency label.
-* Up, Down Button for frequency aadjustment. 
-* a frequency step size comobox drop down list for frequency step selection. The steps are 1,10,100.  Positioned on right of the label.
-* the step size group must positioned on right of frequency Numeric input .
-* The step size of Up, Down Button and slider is controlled by the step size comobox
-* Real-time synchronization between slider and input field
-* Debounced to prevent excessive API calls
-* When power up, the default freqiency 1s 10000KHz if eeprom is blank or read from eeprom if saved.
+* Positioned right below the Duty Control Panel
+* Contained in a bordered panel with title "PWM Frequency Control"
+* Components arranged vertically:
+  1. **Max Frequency Limit**: Dropdown selector
+     - Label: "Max Frequency Limit"
+     - Options: 1 kHz, 10 kHz, 50 kHz, 100 kHz, 500 kHz
+     - Default: 100 kHz
+     - Limits the range of slider and numeric input
+     - Positioned on right of label
+  2. **Frequency Input**: Numeric input field with label "Frequency (Hz)"
+     - Range: 10 Hz – 500 kHz
+     - Dynamically limited by Max Frequency Limit
+     - Positioned on right of label
+  3. **Slider Control**: Horizontal slider with +/- buttons
+     - Range: 10 Hz to selected max frequency
+     - Positioned between decrease (-) and increase (+) buttons
+     - Real-time synchronization with numeric input
+  4. **Step Size Control**: Dropdown positioned directly below slider
+     - Label: "Step Size" (horizontal layout)
+     - Options: 1 Hz, 10 Hz, 100 Hz, 1000Hz
+     - Default: 10 Hz
+     - Controls increment/decrement buttons and slider step
+     - Saved to EEPROM for persistence
+* Debounced updates (300ms) to prevent excessive API calls
+* Default frequency on power-up: 10,000 Hz (10 kHz) if EEPROM blank, or loaded from EEPROM
 
-### PWM Duty Control
+### Settings Management Buttons
 
-* Slider control for real-time duty adjustment (1-100).
-* Numeric input field for precise duty entry . Positioned just on right of duty cycle label.
-* Up, Down Button for duty aadjustment. 
-* a step size comobox drop down list for duty step selection. The steps are 0.1,1,5,10. Positioned on right of the label.
-* the duty step size group must positioned on right of duty Numeric input .
-* a group of duty preset buttons arranged by 2 rows and 3 columns. The Setting are 0, 10, 25, 50, 75, 100.
-* The step size of Up, Down Button and slider is controlled by the step size comobox
-* Real-time synchronization between slider and input field
-* Debounced to prevent excessive API calls
-* When power up, the default duty is 0 Don't save duty to eeprom.
+* Positioned below the Frequency Control Panel
+* Two buttons in horizontal layout:
+  * **Save Settings**: Green button - Stores current configuration to EEPROM
+    - Saves: frequency, duty, max frequency, pole pairs, step sizes, title, subtitle, BLE name
+  * **Load Settings**: Blue button - Restores saved configuration from EEPROM
+    - Loads all saved parameters and applies them to controls
+* Toast notifications for success/error feedback
 
-## PWM control group
+### System Status Panel
 
-* The position of duty controls must positioned right below the RPM display
-* The position of frequency controls must positioned right below duty controls
-* The Duty controls and frequency controls are group together and seperated by box
+* Positioned below Settings buttons
+* Displays real-time system information in a grid layout:
+  * **PWM Frequency**: Current frequency in Hz
+  * **PWM Duty**: Current duty cycle percentage
+  * **Pole Pairs**: Active pole pairs setting
+  * **System Uptime**: Formatted as HH:MM:SS
+  * **Free Heap**: Available RAM in KB
+* Updates automatically with status polling
+* Color-coded panel with blue theme
 
-#### Settings Management
-- **Save**: Stores frequency, duty, max frequency, pole pairs to EEPROM
-- **Load**: Restores saved settings from EEPROM
-- **Default Values**: 10kHz frequency, 0% duty on power-up
+### Configuration Panel
 
-#### Customized string
-
-- BLE broadcast name
-- Web server title and subtitle
-
-## System Status Panel
-* Current PWM frequency and duty cycle display
-* Active pole pairs and max frequency configuration
-* System uptime counter with formatted display (HH:MM:SS)
-* WiFi connection status indicator 
-* Real-time connection status with pulse animations
-* Live update indicator showing communication status
+* Collapsible panel for advanced settings
+* Positioned at bottom of dashboard
+* Configuration options:
+  * **Web Title**: Customizable dashboard title
+  * **Web Subtitle**: Customizable dashboard subtitle  
+  * **BLE Device Name**: Customizable Bluetooth device name (max 30 chars)
+* Buttons:
+  * **Apply Configuration**: Sends changes to ESP32 (requires reload)
+  * **Load Configuration**: Retrieves current settings from ESP32
+  * **Save to EEPROM**: Persists configuration to non-volatile storage
 
 ## Visual Feedback System
-* Real-time input validation with color-coded borders
-* Pending/updating/success states for all controls
-* Smooth animations for value changes
-* Error messaging for invalid configurations
-* Loading indicators during API calls
-* Success/error toast notifications
+
+* **Toast Notifications**: Pop-up messages for user actions
+  - Success notifications (green) for completed operations
+  - Error notifications (red) for failed operations
+  - Auto-dismiss after 3 seconds
+* **Real-time Status Updates**: 
+  - Connection status indicators with colored dots (● green/red)
+  - Live IP address display when WiFi connected
+  - BLE device name display when active
+* **Input Validation**: 
+  - Real-time validation with color-coded feedback
+  - Range limits enforced on all numeric inputs
+* **Smooth Animations**:
+  - Value transitions to prevent flickering
+  - Smooth state changes for all controls
+* **Loading States**:
+  - Debounced API calls (300ms) to prevent excessive requests
+  - Visual feedback during updates
+
+## API Endpoints Summary
+
+* `/api/status` - GET: System status with all current values
+* `/api/pwm` - POST: Set PWM frequency and/or duty cycle
+* `/api/rpm` - GET: Current RPM reading
+* `/api/pole-pairs` - POST: Set pole pairs configuration
+* `/api/save` - POST: Save all settings to EEPROM
+* `/api/load` - POST: Load all settings from EEPROM
+* `/api/config` - GET: Get configuration (title, subtitle, BLE name, step sizes)
+* `/api/config` - POST: Update configuration (title, subtitle, BLE name, step sizes)
+
+## Technical Implementation Details
+
+### Step Size Persistence
+* Duty step size and frequency step size are now stored in EEPROM
+* Values automatically applied when loading settings
+* Step sizes control slider increments and +/- button adjustments
+* Saved alongside other motor settings for complete state restoration
+
+### Layout Improvements
+* Step size controls positioned directly below sliders for better UX flow
+* Horizontal label/value layout for consistent design language
+* Grouped controls within bordered panels for visual organization
+* Responsive design maintains usability across screen sizes

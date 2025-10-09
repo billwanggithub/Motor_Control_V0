@@ -530,20 +530,20 @@
                     <div class="input-group">
                         <label class="control-label">Duty Cycle (%)</label>
                         <input type="number" class="number-input" id="dutyInput" min="0" max="100" value="0" step="0.1">
-                        <div class="step-size-group">
-                            <label class="control-label">Step Size</label>
-                            <select class="select-dropdown" id="dutyStepSelect">
-                                <option value="0.1">0.1%</option>
-                                <option value="1" selected>1%</option>
-                                <option value="5">5%</option>
-                                <option value="10">10%</option>
-                            </select>
-                        </div>
                     </div>
                     <div class="input-group">
                         <button class="btn btn-secondary btn-small" id="dutyDownBtn">-</button>
                         <input type="range" class="slider" id="dutySlider" min="0" max="100" value="0" step="0.1">
                         <button class="btn btn-secondary btn-small" id="dutyUpBtn">+</button>
+                    </div>
+                    <div class="step-size-group">
+                        <label class="control-label">Step Size</label>
+                        <select class="select-dropdown" id="dutyStepSelect">
+                            <option value="0.1">0.1%</option>
+                            <option value="1" selected>1%</option>
+                            <option value="5">5%</option>
+                            <option value="10">10%</option>
+                        </select>
                     </div>
                 </div>
                 
@@ -581,19 +581,19 @@
                     <div class="input-group">
                         <label class="control-label">Frequency (Hz)</label>
                         <input type="number" class="number-input" id="freqInput" min="10" max="500000" value="10000">
-                        <div class="step-size-group">
-                            <label class="control-label">Step Size</label>
-                            <select class="select-dropdown" id="freqStepSelect">
-                                <option value="1">1 Hz</option>
-                                <option value="10" selected>10 Hz</option>
-                                <option value="100">100 Hz</option>
-                            </select>
-                        </div>
                     </div>
                     <div class="input-group">
                         <button class="btn btn-secondary btn-small" id="freqDownBtn">-</button>
                         <input type="range" class="slider" id="freqSlider" min="10" max="100000" value="10000">
                         <button class="btn btn-secondary btn-small" id="freqUpBtn">+</button>
+                    </div>
+                    <div class="step-size-group">
+                        <label class="control-label">Step Size</label>
+                        <select class="select-dropdown" id="freqStepSelect">
+                            <option value="1">1 Hz</option>
+                            <option value="10" selected>10 Hz</option>
+                            <option value="100">100 Hz</option>
+                        </select>
                     </div>
                 </div>
             </div>

@@ -46,7 +46,7 @@ struct MotorSettings {
     String bleDeviceName = "GMT_Motor_BLE";
     float dutyStepSize = 1.0;      // Default duty step: 1%
     uint32_t freqStepSize = 10;    // Default frequency step: 10 Hz
-    String language = "en";        // Default language: English ("en" or "zh-CN")
+    String language = "zh-CN";     // Default language: Simplified Chinese ("en" or "zh-CN")
 };
 
 // Forward declarations
@@ -598,6 +598,10 @@ void setupWebServer() {
             if (newLanguage == "en" || newLanguage == "zh-CN") {
                 motorSettings.language = newLanguage;
                 changed = true;
+                
+                // Auto-save language setting to EEPROM immediately
+                preferences.putString("language", motorSettings.language);
+                Serial.printf("💾 Language changed to '%s' and saved to EEPROM\n", motorSettings.language.c_str());
             }
         }
         
@@ -836,10 +840,10 @@ void loadSettings() {
     motorSettings.bleDeviceName = preferences.getString("bleDeviceName", "GMT_Motor_BLE");
     motorSettings.dutyStepSize = preferences.getFloat("dutyStep", 1.0);
     motorSettings.freqStepSize = preferences.getUInt("freqStep", 10);
-    motorSettings.language = preferences.getString("language", "en");
+    motorSettings.language = preferences.getString("language", "zh-CN");  // Default to Chinese
     
-    Serial.printf("✅ Settings loaded: Freq=%d, Duty=%.1f, Poles=%d\n",
-                  motorSettings.frequency, motorSettings.duty, motorSettings.polePairs);
+    Serial.printf("✅ Settings loaded: Freq=%d, Duty=%.1f, Poles=%d, Language=%s\n",
+                  motorSettings.frequency, motorSettings.duty, motorSettings.polePairs, motorSettings.language.c_str());
 }
 
 String getSystemUptime() {

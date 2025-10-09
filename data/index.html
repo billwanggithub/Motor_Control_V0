@@ -76,7 +76,10 @@
         }
         
         .pole-pairs-section {
-            text-align: center;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 15px;
             margin: 20px 0;
             padding: 20px;
             background: #f8f9fa;
@@ -86,9 +89,10 @@
         }
         
         .pole-pairs-section .control-label {
-            margin-bottom: 10px;
+            margin-bottom: 0;
             font-weight: 600;
             color: #2c3e50;
+            white-space: nowrap;
         }
         
         .rpm-display::before {
@@ -416,12 +420,7 @@
             </div>
         </div>
         
-        <div class="rpm-display">
-            <div class="rpm-value" id="rpmValue">0.0</div>
-            <div class="rpm-label">RPM</div>
-        </div>
-        
-        <!-- Pole Pairs Section - Positioned below RPM display -->
+        <!-- Pole Pairs Section - Positioned above RPM display -->
         <div class="pole-pairs-section">
             <label class="control-label">Pole Pairs</label>
             <select class="select-dropdown" id="polePairsSelect">
@@ -438,6 +437,11 @@
                 <option value="11">11</option>
                 <option value="12">12</option>
             </select>
+        </div>
+        
+        <div class="rpm-display">
+            <div class="rpm-value" id="rpmValue">0.0</div>
+            <div class="rpm-label">RPM</div>
         </div>
         
         <!-- PWM Control Group - Vertical Layout as per specification -->

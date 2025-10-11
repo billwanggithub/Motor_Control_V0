@@ -3,7 +3,7 @@
 #include <WebServer.h>
 #include <ArduinoJson.h>
 #include <Preferences.h>
-#include <driver/pcnt.h>
+#include <driver/mcpwm.h>
 #include <driver/ledc.h>
 #include <SPIFFS.h>
 #include "ble_provisioning.h"
@@ -24,9 +24,9 @@ const char* WIFI_PASSWORD = "0972156072";
 #define PWM_RESOLUTION      LEDC_TIMER_10_BIT
 #define PWM_MAX_DUTY        1023  // 2^10 - 1
 
-// RPM Measurement Configuration
-#define PCNT_UNIT           PCNT_UNIT_0
-#define PCNT_COUNT_CHANNEL  PCNT_CHANNEL_0
+// RPM Measurement Configuration using Timer Capture
+#define MCPWM_UNIT_RPM      MCPWM_UNIT_0
+#define MCPWM_TIMER_RPM     MCPWM_TIMER_0
 #define RPM_UPDATE_INTERVAL 100   // milliseconds
 
 // Default Settings
@@ -80,9 +80,10 @@ enum SystemState {
 MotorSettings motorSettings;
 WebServer server(80);
 Preferences preferences;
-volatile int16_t pulseCount = 0;
-volatile uint32_t lastPulseTime = 0;
-volatile uint32_t pulseInterval = 0;
+volatile uint32_t lastCaptureTime = 0;
+volatile uint32_t currentCaptureTime = 0;
+volatile uint32_t capturePeriod = 0;
+volatile bool newCaptureAvailable = false;
 float currentRPM = 0.0;
 uint32_t systemStartTime = 0;
 bool wifiConnected = false;
@@ -355,27 +356,54 @@ void setupPWM() {
                   motorSettings.frequency, motorSettings.duty);
 }
 
+// Timer capture interrupt handler for RPM measurement
+static bool IRAM_ATTR capture_isr_handler(mcpwm_unit_t mcpwm, mcpwm_capture_signal_t cap_sig, const cap_event_data_t *edata, void *user_data) {
+    if (cap_sig == MCPWM_SELECT_CAP0) {
+        uint32_t currentTime = edata->cap_value;
+        
+        if (lastCaptureTime != 0) {
+            // Calculate period between captures (in timer ticks)
+            if (currentTime > lastCaptureTime) {
+                capturePeriod = currentTime - lastCaptureTime;
+            } else {
+                // Handle timer overflow (80MHz timer)
+                capturePeriod = (0xFFFFFFFF - lastCaptureTime) + currentTime + 1;
+            }
+            currentCaptureTime = currentTime;
+            newCaptureAvailable = true;
+        }
+        lastCaptureTime = currentTime;
+    }
+    return false; // Don't yield from ISR
+}
+
 void setupRPMCounter() {
-    // Configure pulse counter
-    pcnt_config_t pcnt_config = {
-        .pulse_gpio_num = RPM_INPUT_PIN,
-        .ctrl_gpio_num = PCNT_PIN_NOT_USED,
-        .lctrl_mode = PCNT_MODE_KEEP,
-        .hctrl_mode = PCNT_MODE_KEEP,
-        .pos_mode = PCNT_COUNT_INC,
-        .neg_mode = PCNT_COUNT_DIS,
-        .counter_h_lim = 32767,
-        .counter_l_lim = -32768,
-        .unit = PCNT_UNIT,
-        .channel = PCNT_COUNT_CHANNEL
+    // Initialize MCPWM module for timer capture
+    mcpwm_config_t mcpwm_config = {
+        .frequency = 1000,    // Dummy frequency, we only use capture
+        .cmpr_a = 0,
+        .cmpr_b = 0,
+        .duty_mode = MCPWM_DUTY_MODE_0,
+        .counter_mode = MCPWM_UP_COUNTER
     };
     
-    pcnt_unit_config(&pcnt_config);
-    pcnt_counter_pause(PCNT_UNIT);
-    pcnt_counter_clear(PCNT_UNIT);
-    pcnt_counter_resume(PCNT_UNIT);
+    // Initialize MCPWM with dummy configuration (we only use capture)
+    mcpwm_init(MCPWM_UNIT_RPM, MCPWM_TIMER_RPM, &mcpwm_config);
     
-    Serial.println("✅ RPM counter initialized");
+    // Configure GPIO for capture (CAP0 signal)
+    mcpwm_gpio_init(MCPWM_UNIT_RPM, MCPWM_CAP_0, RPM_INPUT_PIN);
+    
+    // Configure capture with rising edge trigger
+    mcpwm_capture_config_t cap_conf = {
+        .cap_edge = MCPWM_POS_EDGE,  // Capture on rising edge
+        .cap_prescale = 1,           // No prescaling for maximum precision
+        .capture_cb = capture_isr_handler,
+        .user_data = NULL
+    };
+    
+    mcpwm_capture_enable_channel(MCPWM_UNIT_RPM, MCPWM_SELECT_CAP0, &cap_conf);
+    
+    Serial.println("✅ RPM timer capture initialized");
 }
 
 void setupWebServer() {
@@ -878,39 +906,70 @@ void setPWMDuty(float duty) {
 
 void updateRPM() {
     static unsigned long lastDebugTime = 0;
+    static unsigned long lastCaptureProcessTime = 0;
+    static float lastValidRPM = 0.0;
     
-    int16_t count;
-    pcnt_get_counter_value(PCNT_UNIT, &count);
-    pcnt_counter_clear(PCNT_UNIT);
-    
-    // Calculate frequency in Hz from pulse counter
-    float measuredFrequency = (float)count * (1000.0 / RPM_UPDATE_INTERVAL);
-    
-    // Apply calibration factor to correct for 10% high reading
-    // Observed: 1000Hz PWM reads as ~1100Hz, so apply 0.909 correction factor
-    float calibrationFactor = 0.909; // 1000/1100 = 0.909
-    
-    // If no pulses detected (simulation mode), use PWM frequency directly
-    float frequency;
-    if (count == 0 || measuredFrequency == 0) {
-        // Simulation mode: calculate RPM directly from PWM frequency
-        frequency = (float)motorSettings.frequency;
+    // Check if we have new capture data
+    if (newCaptureAvailable) {
+        newCaptureAvailable = false;
+        
+        // Convert timer ticks to frequency
+        // ESP32 MCPWM timer runs at 80MHz (80,000,000 ticks per second)
+        const uint32_t TIMER_FREQ = 80000000; // 80MHz
+        
+        if (capturePeriod > 0) {
+            // Calculate frequency from period: frequency = timer_freq / period_ticks
+            float measuredFrequency = (float)TIMER_FREQ / (float)capturePeriod;
+            
+            // Apply calibration factor to correct for any timing offsets
+            // This can be adjusted based on testing with known frequencies
+            float calibrationFactor = 1.0; // Start with no calibration, adjust if needed
+            float calibratedFrequency = measuredFrequency * calibrationFactor;
+            
+            // Calculate RPM: frequency (Hz) * 60 (seconds/minute) / pole pairs
+            // For electrical frequency to mechanical RPM conversion
+            currentRPM = (calibratedFrequency * 60.0) / (float)motorSettings.polePairs;
+            
+            if (currentRPM < 0) currentRPM = 0;
+            
+            // Sanity check: reject obviously wrong readings (> 100,000 RPM)
+            if (currentRPM > 100000.0) {
+                currentRPM = lastValidRPM; // Keep last valid reading
+            } else {
+                lastValidRPM = currentRPM; // Update last valid reading
+            }
+            
+            lastCaptureProcessTime = millis();
+            
+            // Debug output every 5 seconds when capture data is available
+            if (millis() - lastDebugTime > 5000) {
+                Serial.printf("🔍 RPM Debug: period=%u ticks, freq=%.1f Hz, cal_freq=%.1f Hz, RPM=%.1f\n", 
+                             capturePeriod, measuredFrequency, calibratedFrequency, currentRPM);
+                lastDebugTime = millis();
+            }
+        }
     } else {
-        // Real motor mode: use calibrated measured frequency from encoder
-        frequency = measuredFrequency * calibrationFactor;
-    }
-    
-    // Calculate RPM: frequency (Hz) * 60 (seconds/minute) / pole pairs
-    // For electrical frequency to mechanical RPM conversion
-    currentRPM = (frequency * 60.0) / (float)motorSettings.polePairs;
-    
-    if (currentRPM < 0) currentRPM = 0;
-    
-    // Debug output every 5 seconds (only when pulses detected)
-    if (count > 0 && millis() - lastDebugTime > 5000) {
-        Serial.printf("🔍 RPM Debug: count=%d, raw_freq=%.1f, cal_freq=%.1f, PWM=%d, RPM=%.1f\n", 
-                     count, measuredFrequency, frequency, motorSettings.frequency, currentRPM);
-        lastDebugTime = millis();
+        // No new capture data available
+        // If it's been too long since last capture (>1 second), assume motor stopped
+        if (millis() - lastCaptureProcessTime > 1000) {
+            currentRPM = 0.0;
+            
+            // Fallback to simulation mode using PWM frequency if no real signal
+            if (motorSettings.duty > 0) {
+                // Simulation mode: calculate theoretical RPM from PWM frequency
+                float simulatedFrequency = (float)motorSettings.frequency;
+                float simulatedRPM = (simulatedFrequency * 60.0) / (float)motorSettings.polePairs;
+                
+                // Use simulated RPM but mark it clearly in debug
+                currentRPM = simulatedRPM;
+                
+                if (millis() - lastDebugTime > 10000) {
+                    Serial.printf("📊 Simulation Mode: PWM=%d Hz, Simulated RPM=%.1f (no capture signal)\n", 
+                                 motorSettings.frequency, currentRPM);
+                    lastDebugTime = millis();
+                }
+            }
+        }
     }
 }
 

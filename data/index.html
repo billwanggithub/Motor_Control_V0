@@ -622,7 +622,7 @@
         
         <!-- RPM Monitor Section -->
         <div class="control-panel" id="rpmMonitorPanel" style="margin-top: 15px; display: none;">
-            <div style="display: flex; justify-content: flex-end; align-items: center; margin-bottom: 20px;">
+            <div style="display: flex; justify-content: flex-end; align-items: center; margin-bottom: 0;">
                 <div style="display: flex; align-items: center; gap: 20px;">
                     <label style="display: flex; align-items: center; gap: 5px; font-size: 14px; cursor: pointer;">
                         <input type="checkbox" id="rpmRefreshCheckbox" checked style="width: 16px; height: 16px; accent-color: #2ecc71;">
@@ -636,6 +636,12 @@
                         🔄 Reset
                     </button>
                 </div>
+            </div>
+            <div style="display: flex; justify-content: flex-end; align-items: center; margin-bottom: 20px; margin-top: 8px;">
+                <label style="display: flex; align-items: center; gap: 5px; font-size: 14px; cursor: pointer;">
+                    <span style="color: #333; font-weight: 500;">Max Points</span>
+                    <input type="number" id="rpmMaxPointsInput" min="10" max="1000" value="100" step="10" style="width: 70px; padding: 4px 6px; font-size: 13px; border-radius: 5px; border: 1px solid #ccc;">
+                </label>
             </div>
             
             <!-- RPM Chart -->
@@ -813,7 +819,7 @@
         let rpmUpdateInterval = null;
         let rpmRefreshEnabled = false;
         let rpmAutoScaleEnabled = true;
-        const maxRpmDataPoints = 100;
+        let maxRpmDataPoints = 100;
         
         // DOM elements
         const elements = {
@@ -1114,6 +1120,26 @@
         
         // Setup all event listeners
         function setupEventListeners() {
+            // RPM max points input
+            const rpmMaxPointsInput = document.getElementById('rpmMaxPointsInput');
+            rpmMaxPointsInput.addEventListener('change', function() {
+                let val = parseInt(this.value);
+                if (isNaN(val) || val < 10) val = 10;
+                if (val > 1000) val = 1000;
+                maxRpmDataPoints = val;
+                this.value = val;
+                // Trim data arrays if needed
+                while (rpmData.length > maxRpmDataPoints) {
+                    rpmData.shift();
+                    timeLabels.shift();
+                }
+                if (rpmChart) {
+                    rpmChart.data.labels = [...timeLabels];
+                    rpmChart.data.datasets[0].data = [...rpmData];
+                    rpmChart.update();
+                }
+                showToast('Max points set to ' + val, 'success');
+            });
             // Frequency controls
             elements.freqSlider.addEventListener('input', () => {
                 elements.freqInput.value = elements.freqSlider.value;

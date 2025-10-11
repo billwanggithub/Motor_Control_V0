@@ -31,7 +31,7 @@
 
 ## Goal
 
-Develop firmware for an ESP32-WROOM-32 that:
+Develop firmware for an ESP32-PICO-KIT-V4.1 that:
 
 1. Generates a PWM signal to control a motor driver (variable frequency and duty cycle).
 2. Reads a tachometer input to calculate motor RPM based on selected pole pairs.
@@ -39,7 +39,7 @@ Develop firmware for an ESP32-WROOM-32 that:
 
 ## Hardware Kit
 
-ESP32-WROOM-32
+ESP32-PICO-KIT-V4.1
 | Component  | Description                                                   | Notes                            |
 | ---------- | ------------------------------------------------------------- | -------------------------------- |
 | PWM Output | PWM signal to motor driver                                    | Controlled using LEDC or MCPWM   |
@@ -47,16 +47,12 @@ ESP32-WROOM-32
 | WiFi       | Built-in                                                      | Used for web or REST API control |
 | Status LED | Optional indicator                                            | WiFi and update status           |
 
-### Pin Assignments
-- **PWM Output**: GPIO 12 (Motor driver control)
-- **RPM Input**: GPIO 13 (Tachometer/encoder input)
-- **Status LED**: GPIO 2 (Built-in LED)
 
 ## Software Technical Specification
 
 ### Development Environment
 - **Platform**: PlatformIO with Arduino Framework
-- **Board**: ESP32-WROOM-32 (esp32doit-devkit-v1)
+- **Board**: ESP32-PICO-KIT-V4.1 (esp32doit-devkit-v1)
 - **Language**: C++ (Arduino-style)
 
 ### Key Libraries
@@ -70,27 +66,122 @@ ESP32-WROOM-32
 ### Core Components
 - **PWM Generation**: LEDC peripheral with adaptive resolution
 - **PWM Duty Implementation**: 
-  - 0% duty: GPIO set to constant LOW
-  - 100% duty: GPIO set to constant HIGH (true 100% output)
-  - 1-99% duty: LEDC hardware PWM with calculated duty value
   - Resolution: 10-bit (1024 steps) with frequency-adaptive scaling
 - **RPM Measurement**: Hardware pulse counter (PCNT) with interrupt handling
 - **BLE Provisioning**: Custom service for WiFi credential setup
 - **Web Interface**: Single-page application with REST API backend
-- **Settings Storage**: Non-volatile storage for frequency, duty, pole pairs
+- **Settings Storage**: Non-volatile storage for frequency, duty, pole pairs, duty and frequency step.
 
 ### API Endpoints
-- `/api/pwm` - PWM frequency/duty control
-- `/api/rpm` - Real-time RPM readings
-- `/api/pole-pairs` - Pole pairs configuration
-- `/api/settings/save` - Store settings to EEPROM
-- `/api/settings/load` - Restore settings from EEPROM
+
+The ESP32 web server provides the following RESTful API endpoints:
+
+#### **GET /** - Web Dashboard
+- **Purpose**: Serves the main web interface
+- **Response**: HTML dashboard page
+- **Content-Type**: `text/html`
+
+#### **GET /api/status** - System Status
+- **Purpose**: Get comprehensive system status including all motor parameters
+- **Response Format**: JSON
+- **Example Response**:
+```json
+{
+  "frequency": 10000,
+  "duty": 25.5,
+  "polePairs": 2,
+  "maxFrequency": 100000,
+  "rpm": 1250.5,
+  "uptime": "1:23:45",
+  "wifiConnected": true,
+  "wifiIP": "192.168.0.107",
+  "bleConnected": false,
+  "freeHeap": 245760,
+  "title": "GMT Motor Control",
+  "subtitle": "PWM Control & RPM Monitor",
+  "bleDeviceName": "GMT_Motor_BLE"
+}
+```
+
+#### **POST /api/pwm** - PWM Control
+- **Purpose**: Set PWM frequency and/or duty cycle
+- **Parameters**:
+  - `frequency` (optional): PWM frequency in Hz (10-500000)
+  - `duty` (optional): Duty cycle percentage (0-100)
+- **Response Format**: `{success: true/false, message: "..."}`
+- **Example**: `POST /api/pwm` with body `frequency=15000&duty=50.5`
+
+#### **GET /api/rpm** - RPM Reading
+- **Purpose**: Get current RPM measurement and related parameters
+- **Response Format**: JSON
+- **Example Response**:
+```json
+{
+  "rpm": 1250.5,
+  "polePairs": 2,
+  "frequency": 10000,
+  "duty": 25.5
+}
+```
+
+#### **POST /api/pole-pairs** - Set Pole Pairs
+- **Purpose**: Configure motor pole pairs for RPM calculation
+- **Parameters**: `polePairs` (1-12)
+- **Response Format**: `{success: true/false, message: "..."}`
+
+#### **POST /api/save** - Save Settings
+- **Purpose**: Persist current configuration to EEPROM
+- **Response Format**: `{success: true, message: "Settings saved to EEPROM"}`
+
+#### **POST /api/load** - Load Settings
+- **Purpose**: Restore configuration from EEPROM and apply to motor
+- **Response Format**: JSON with success status and all loaded parameters
+- **Example Response**:
+```json
+{
+  "success": true,
+  "message": "Settings loaded from EEPROM",
+  "frequency": 10000,
+  "duty": 0,
+  "polePairs": 2,
+  "maxFrequency": 100000,
+  "dutyStepSize": 1.0,
+  "freqStepSize": 10
+}
+```
+
+#### **GET /api/config** - Get Configuration
+- **Purpose**: Retrieve current title, subtitle, BLE name, and step sizes
+- **Response Format**: JSON
+- **Example Response**:
+```json
+{
+  "title": "GMT Motor Control",
+  "subtitle": "PWM Control & RPM Monitor",
+  "bleDeviceName": "GMT_Motor_BLE",
+  "dutyStepSize": 1.0,
+  "freqStepSize": 10,
+  "language": "zh-CN"
+}
+```
+
+#### **POST /api/config** - Update Configuration
+- **Purpose**: Update display titles, BLE device name, step sizes, and language
+- **Content-Type**: `application/json`
+- **Body Parameters**:
+  - `title`: Dashboard title (max 50 chars)
+  - `subtitle`: Dashboard subtitle (max 50 chars)
+  - `bleDeviceName`: BLE device name (max 30 chars)
+  - `dutyStepSize`: Duty control step size (0.1-100.0)
+  - `freqStepSize`: Frequency control step size (1-100000)
+  - `language`: Interface language ("en" or "zh-CN")
+- **Response Format**: `{success: true, message: "Configuration updated", ...}`
 
 ### Performance Targets
 - **PWM Resolution**: 10-bit (adaptive based on frequency)
 - **RPM Update Rate**: 100ms polling interval
 - **Web Response Time**: <100ms for API calls
-- **Memory Usage**: <512KB flash, <32KB RAM
+- **Memory Usage**: 
 
 ## Functional Requirements
 
@@ -100,7 +191,7 @@ ESP32-WROOM-32
 * Adjustable duty cycle: **0–100%**.
 * Changes must apply immediately after new commands are received.
 * Implemented adaptive duty resolution based on frequency
-* Check the 100% duty setting is real 100% duty output
+* Check if the 0 and 100% duty setting is correct
 
 ### RPM Measurement
 
@@ -118,9 +209,11 @@ ESP32-WROOM-32
 * BLE-based credential provisioning for initial setup
 * Enable BLE and Disable WiFi/Web server at power up
 * WiFi SSID and password received via BLE 
-* send both SSID and password in a single message, "ssid:password" format.
-* BLE will feedback the SSID, password success
-* After BLE feedback, connect to WIFI and start the WEB server
+* Use the same Characteristic UUID for read status and write command
+* Send both SSID and password in a single message, "ssid:password" format.
+* BLE will feedback the SSID, password after send  SSID and password.
+* After WIFI connected success, user can Read the current connected IP address
+* Start the WEB server by sending command.
 
 ## Interactive Dashboard Features
 
@@ -151,7 +244,7 @@ The web interface shall provide a comprehensive motor control dashboard with the
 * Positioned above RPM display
 * Horizontal layout: label on left, dropdown selector on right
 * Dropdown options: 1–12 pole pairs
-* Default value: 1 pole pair
+* Default value: 2 pole pairs
 * Immediately affects RPM calculation
 * Value saved to EEPROM with Save Settings button
 
@@ -275,14 +368,42 @@ The web interface shall provide a comprehensive motor control dashboard with the
 
 ## API Endpoints Summary
 
-* `/api/status` - GET: System status with all current values
-* `/api/pwm` - POST: Set PWM frequency and/or duty cycle
-* `/api/rpm` - GET: Current RPM reading
-* `/api/pole-pairs` - POST: Set pole pairs configuration
-* `/api/save` - POST: Save all settings to EEPROM
-* `/api/load` - POST: Load all settings from EEPROM
-* `/api/config` - GET: Get configuration (title, subtitle, BLE name, step sizes)
-* `/api/config` - POST: Update configuration (title, subtitle, BLE name, step sizes)
+### BLE Provisioning Protocol
+
+The ESP32 uses a single BLE characteristic for both read and write operations:
+
+**Service UUID**: `6e400001-b5a3-f393-e0a9-e50e24dcca9e`  
+**Control Characteristic UUID**: `6e400002-b5a3-f393-e0a9-e50e24dcca9e`
+
+#### **WiFi Credential Setup**
+1. **Write** `"ssid:password"` to control characteristic
+2. **Read** response: `"RECEIVED:ssid:****"` (credentials echoed with masked password)
+3. **Status Updates** via notifications:
+   - `"CONNECTING"` - WiFi connection in progress
+   - `"WIFI_CONNECTED:192.168.0.107"` - WiFi connected with IP address
+   - `"READY_FOR_WEB:192.168.0.107"` - Ready for web server start command
+
+#### **Web Server Activation**
+4. **Write** `"START_WEB"` to control characteristic
+5. **Read** response: `"WEB_STARTED:192.168.0.107"` - Web server running
+
+#### **Error Handling**
+- Invalid format: `"ERROR:Use format 'ssid:password' or 'START_WEB'"`
+- Connection failed: `"FAILED:Connection timeout"`
+- Premature web start: `"ERROR:Not ready for web server start"`
+
+### HTTP API Response Format
+
+All API endpoints return JSON responses with consistent format:
+- **Success**: `{success: true, message: "...", ...}`
+- **Error**: `{success: false, message: "Error description"}`
+
+### CORS Support
+All API endpoints include CORS headers for cross-origin access:
+```
+Access-Control-Allow-Origin: *
+Content-Type: application/json
+```
 
 ## Technical Implementation Details
 

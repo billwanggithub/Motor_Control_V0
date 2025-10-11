@@ -6,11 +6,9 @@
 #include <BLEUtils.h>
 #include <BLE2902.h>
 
-// BLE Service and Characteristic UUIDs (Nordic UART Service compatible)
+// BLE Service and Characteristic UUIDs (Single characteristic for read/write as per spec)
 #define BLE_SERVICE_UUID           "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
-#define BLE_SSID_CHAR_UUID         "6e400002-b5a3-f393-e0a9-e50e24dcca9e"
-#define BLE_PASSWORD_CHAR_UUID     "6e400003-b5a3-f393-e0a9-e50e24dcca9e"
-#define BLE_STATUS_CHAR_UUID       "6e400004-b5a3-f393-e0a9-e50e24dcca9e"
+#define BLE_CONTROL_CHAR_UUID      "6e400002-b5a3-f393-e0a9-e50e24dcca9e"  // Single characteristic for read status and write commands
 
 // BLE Device Name
 #define BLE_DEVICE_NAME            "ESP32-Motor-Control"
@@ -23,6 +21,7 @@ enum BLEProvisioningState {
     BLE_WIFI_CONNECTING,
     BLE_WIFI_CONNECTED,
     BLE_WIFI_FAILED,
+    BLE_WAITING_WEB_START,        // New state: waiting for web server start command
     BLE_PROVISIONING_COMPLETE
 };
 
@@ -54,13 +53,12 @@ public:
     // Callbacks for main application
     void setOnCredentialsReceived(std::function<void(String, String)> callback) { onCredentialsReceived = callback; }
     void setOnProvisioningComplete(std::function<void()> callback) { onProvisioningComplete = callback; }
+    void setOnWebServerStart(std::function<void()> callback) { onWebServerStart = callback; }  // New callback
 
 private:
     BLEServer* pServer;
     BLEService* pService;
-    BLECharacteristic* pSSIDCharacteristic;
-    BLECharacteristic* pPasswordCharacteristic;
-    BLECharacteristic* pStatusCharacteristic;
+    BLECharacteristic* pControlCharacteristic;  // Single characteristic for read/write
     
     BLEProvisioningState currentState;
     String wifiSSID;
@@ -75,6 +73,7 @@ private:
     // Callbacks
     std::function<void(String, String)> onCredentialsReceived;
     std::function<void()> onProvisioningComplete;
+    std::function<void()> onWebServerStart;  // New callback
     
     // Internal methods
     void setupBLEServer();

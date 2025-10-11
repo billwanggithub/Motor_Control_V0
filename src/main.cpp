@@ -32,7 +32,7 @@ const char* WIFI_PASSWORD = "0972156072";
 // Default Settings
 #define DEFAULT_FREQUENCY   10000 // Hz
 #define DEFAULT_DUTY        0     // %
-#define DEFAULT_POLE_PAIRS  1
+#define DEFAULT_POLE_PAIRS  2
 #define DEFAULT_MAX_FREQ    100000 // Hz
 
 // Structure for motor settings
@@ -66,6 +66,7 @@ String getSystemUptime();
 String getSystemStatus();
 void onBLECredentialsReceived(String ssid, String password);
 void onBLEProvisioningComplete();
+void onBLEWebServerStart();  // New callback
 
 // System States
 enum SystemState {
@@ -227,6 +228,7 @@ void setupBLEProvisioning() {
     // Setup BLE provisioning callbacks
     bleProvisioning.setOnCredentialsReceived(onBLECredentialsReceived);
     bleProvisioning.setOnProvisioningComplete(onBLEProvisioningComplete);
+    bleProvisioning.setOnWebServerStart(onBLEWebServerStart);  // New callback
     
     // Start BLE provisioning with custom device name
     if (bleProvisioning.begin(motorSettings.bleDeviceName)) {
@@ -273,19 +275,13 @@ void setupWiFiFromBLE(String ssid, String password) {
         
         Serial.printf("\n✅ WiFi connected successfully!\n");
         Serial.printf("📡 IP Address: %s\n", WiFi.localIP().toString().c_str());
-        Serial.printf("🌐 Web Dashboard: http://%s\n", WiFi.localIP().toString().c_str());
+        Serial.printf("🌐 Web Dashboard will be available at: http://%s\n", WiFi.localIP().toString().c_str());
         
         // Notify BLE of successful connection
         bleProvisioning.setConnectionStatus(true);
         
-        // Setup and start web server
-        Serial.println("🌐 Setting up web server...");
-        setupWebServer();
-        Serial.println("✅ Web server is now running!");
-        Serial.printf("🌐 Access dashboard at: http://%s\n", WiFi.localIP().toString().c_str());
-        
-        Serial.println("\n🎉 Motor Control System Ready!");
-        Serial.println("📱 BLE will transition to web dashboard mode shortly");
+        // DO NOT start web server automatically - wait for BLE command
+        Serial.println("📱 WiFi connected! Send 'START_WEB' via BLE to start web server");
     } else {
         Serial.println("\n❌ WiFi connection failed!");
         
@@ -295,6 +291,18 @@ void setupWiFiFromBLE(String ssid, String password) {
         // Stay in BLE mode for retry
         currentSystemState = SYSTEM_BLE_PROVISIONING;
     }
+}
+
+void onBLEWebServerStart() {
+    Serial.println("🌐 Web server start command received via BLE");
+    
+    // Setup and start web server
+    Serial.println("🌐 Setting up web server...");
+    setupWebServer();
+    Serial.println("✅ Web server is now running!");
+    Serial.printf("🌐 Access dashboard at: http://%s\n", WiFi.localIP().toString().c_str());
+    
+    Serial.println("\n🎉 Motor Control System Ready!");
 }
 
 void onBLEProvisioningComplete() {
@@ -451,9 +459,9 @@ void setupWebServer() {
         }
         
         if (updated) {
-            server.send(200, "application/json", "{\"status\":\"OK\",\"message\":\"" + message + "\"}");
+            server.send(200, "application/json", "{\"success\":true,\"message\":\"" + message + "\"}");
         } else {
-            server.send(400, "application/json", "{\"status\":\"ERROR\",\"message\":\"Invalid parameters\"}");
+            server.send(400, "application/json", "{\"success\":false,\"message\":\"Invalid parameters\"}");
         }
     });
     
@@ -479,7 +487,7 @@ void setupWebServer() {
         server.sendHeader("Content-Type", "application/json");
         
         saveSettings();
-        server.send(200, "application/json", "{\"status\":\"OK\",\"message\":\"Settings saved to EEPROM\"}");
+        server.send(200, "application/json", "{\"success\":true,\"message\":\"Settings saved to EEPROM\"}");
     });
     
     // API: Load settings
@@ -492,7 +500,7 @@ void setupWebServer() {
         setPWMDuty(motorSettings.duty);
         
         JsonDocument doc;
-        doc["status"] = "OK";
+        doc["success"] = true;
         doc["message"] = "Settings loaded from EEPROM";
         doc["frequency"] = motorSettings.frequency;
         doc["duty"] = motorSettings.duty;
@@ -516,12 +524,12 @@ void setupWebServer() {
             if (polePairs >= 1 && polePairs <= 12) {
                 motorSettings.polePairs = polePairs;
                 Serial.printf("Pole pairs set to: %d\n", polePairs);
-                server.send(200, "application/json", "{\"status\":\"OK\",\"message\":\"Pole pairs updated\"}");
+                server.send(200, "application/json", "{\"success\":true,\"message\":\"Pole pairs updated\"}");
             } else {
-                server.send(400, "application/json", "{\"status\":\"ERROR\",\"message\":\"Invalid pole pairs range (1-12)\"}");
+                server.send(400, "application/json", "{\"success\":false,\"message\":\"Invalid pole pairs range (1-12)\"}");
             }
         } else {
-            server.send(400, "application/json", "{\"status\":\"ERROR\",\"message\":\"Missing polePairs parameter\"}");
+            server.send(400, "application/json", "{\"success\":false,\"message\":\"Missing polePairs parameter\"}");
         }
     });
     
@@ -606,7 +614,7 @@ void setupWebServer() {
         }
         
         JsonDocument response;
-        response["status"] = "OK";
+        response["success"] = true;
         response["message"] = changed ? "Configuration updated" : "No valid changes";
         response["title"] = motorSettings.title;
         response["subtitle"] = motorSettings.subtitle;

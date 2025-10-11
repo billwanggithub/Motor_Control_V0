@@ -591,6 +591,7 @@
         let refreshEnabled = true; // Control data refresh
         let autoScaleEnabled = true; // Control auto scaling
         let dataUpdateIntervalId = null; // Store interval ID for control
+        let initialSyncCompleted = false; // Prevent continuous frequency override
         
         // Chart.js configuration
         const chartConfig = {
@@ -760,7 +761,22 @@
                 if (dutySlider) dutySlider.value = data.duty;
                 if (dutyInput) dutyInput.value = data.duty;
                 
-                // Update localStorage for cross-page synchronization
+                // Sync frequency controls with API data ONLY on initial load
+                if (!initialSyncCompleted) {
+                    const freqInput = document.getElementById('freqInput');
+                    if (freqInput && data.frequency) {
+                        freqInput.value = data.frequency;
+                    }
+                    
+                    // Update localStorage for frequency on initial sync
+                    if (data.frequency) {
+                        localStorage.setItem('currentFrequency', data.frequency.toString());
+                    }
+                    
+                    initialSyncCompleted = true; // Mark initial sync as completed
+                }
+                
+                // Update localStorage for duty (always update duty as it may change via other controls)
                 localStorage.setItem('currentDuty', data.duty.toString());
                 
                 // Add to chart data

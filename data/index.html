@@ -777,6 +777,7 @@
         // Global variables
         let updateInterval;
         let debounceTimer;
+        let syncTimer; // Timer for cross-page synchronization
         let displayMode = 'rpm'; // 'rpm' or 'freq' (real input frequency)
         
         // DOM elements
@@ -1006,7 +1007,7 @@
                 });
             
             // Cross-page synchronization
-            // Listen for duty changes from other pages
+            // Listen for duty and frequency changes from other pages
             window.addEventListener('storage', function(e) {
                 if (e.key === 'currentDuty' && e.newValue !== null) {
                     const duty = parseFloat(e.newValue);
@@ -1016,6 +1017,23 @@
                         elements.dutyInput.value = duty;
                         // Update status display to show the current duty
                         elements.statusDuty.textContent = `${duty.toFixed(1)}%`;
+                    }
+                }
+                if (e.key === 'currentFrequency' && e.newValue !== null) {
+                    const frequency = parseInt(e.newValue);
+                    if (!isNaN(frequency)) {
+                        // Update frequency controls
+                        elements.freqSlider.value = frequency;
+                        elements.freqInput.value = frequency;
+                        // Update status display to show the current frequency
+                        elements.statusFreq.textContent = `${frequency} Hz`;
+                        
+                        // Send frequency change to ESP32 to keep it in sync
+                        // Use a timeout to avoid conflicts with rapid changes
+                        clearTimeout(syncTimer);
+                        syncTimer = setTimeout(() => {
+                            updatePWM();
+                        }, 500); // Wait 500ms after last change
                     }
                 }
             });
@@ -1029,6 +1047,21 @@
                     elements.dutyInput.value = duty;
                 }
             }
+            
+            // Load initial frequency value from localStorage
+            const savedFreq = localStorage.getItem('currentFrequency');
+            if (savedFreq !== null) {
+                const frequency = parseInt(savedFreq);
+                if (!isNaN(frequency)) {
+                    elements.freqSlider.value = frequency;
+                    elements.freqInput.value = frequency;
+                }
+            } else {
+                // Set default frequency if none saved
+                localStorage.setItem('currentFrequency', '10000');
+                elements.freqSlider.value = '10000';
+                elements.freqInput.value = '10000';
+            }
         }
         
         // Setup all event listeners
@@ -1036,11 +1069,15 @@
             // Frequency controls
             elements.freqSlider.addEventListener('input', () => {
                 elements.freqInput.value = elements.freqSlider.value;
+                // Immediately update localStorage for cross-page synchronization
+                localStorage.setItem('currentFrequency', elements.freqSlider.value);
                 debouncedUpdate();
             });
             
             elements.freqInput.addEventListener('input', () => {
                 elements.freqSlider.value = elements.freqInput.value;
+                // Immediately update localStorage for cross-page synchronization
+                localStorage.setItem('currentFrequency', elements.freqInput.value);
                 debouncedUpdate();
             });
             
@@ -1055,11 +1092,15 @@
             // Duty controls
             elements.dutySlider.addEventListener('input', () => {
                 elements.dutyInput.value = elements.dutySlider.value;
+                // Immediately update localStorage for cross-page synchronization
+                localStorage.setItem('currentDuty', elements.dutySlider.value);
                 debouncedUpdate();
             });
             
             elements.dutyInput.addEventListener('input', () => {
                 elements.dutySlider.value = elements.dutyInput.value;
+                // Immediately update localStorage for cross-page synchronization
+                localStorage.setItem('currentDuty', elements.dutyInput.value);
                 debouncedUpdate();
             });
             
@@ -1126,6 +1167,8 @@
             
             elements.freqSlider.value = newValue;
             elements.freqInput.value = newValue;
+            // Immediately update localStorage for cross-page synchronization
+            localStorage.setItem('currentFrequency', newValue.toString());
             updatePWM();
         }
         
@@ -1136,6 +1179,8 @@
             
             elements.dutySlider.value = newValue;
             elements.dutyInput.value = newValue;
+            // Immediately update localStorage for cross-page synchronization
+            localStorage.setItem('currentDuty', newValue.toString());
             updatePWM();
         }
         
@@ -1236,6 +1281,7 @@
                     
                     // Save to localStorage for cross-page synchronization
                     localStorage.setItem('currentDuty', duty.toString());
+                    localStorage.setItem('currentFrequency', frequency.toString());
                 } else {
                     showToast('Error updating PWM settings: ' + (data.message || 'Unknown error'), 'error');
                 }

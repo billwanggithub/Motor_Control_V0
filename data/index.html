@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ESP32 Motor Control Dashboard</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <style>
         * {
             margin: 0;
@@ -564,7 +565,6 @@
         <div class="navigation-bar">
             <div class="nav-links">
                 <a href="/" class="nav-link active">🏠 Main Dashboard</a>
-                <a href="/rpm-monitor.html" class="nav-link">📊 RPM Monitor</a>
             </div>
         </div>
         
@@ -617,6 +617,14 @@
         <div class="rpm-display">
             <div class="rpm-value" id="rpmValue">0.0</div>
             <div class="rpm-label" id="rpmLabel" onclick="toggleRpmRps()" style="cursor: pointer; user-select: none;" title="Click to switch between RPM and Real Input Frequency">RPM</div>
+        </div>
+        
+        <!-- RPM Monitor Toggle -->
+        <div style="text-align: center; margin: 15px 0;">
+            <label style="display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 16px; cursor: pointer; background: rgba(255, 255, 255, 0.1); padding: 10px 20px; border-radius: 10px; backdrop-filter: blur(5px);">
+                <input type="checkbox" id="rpmMonitorToggle" style="width: 18px; height: 18px; accent-color: #2ecc71;">
+                <span style="color: white; font-weight: 500;">📈 Show RPM Monitor</span>
+            </label>
         </div>
         
         <!-- PWM Control Group - Vertical Layout as per specification -->
@@ -738,6 +746,34 @@
         </div>
     </div>
     
+    <!-- RPM Monitor Section -->
+    <div class="control-panel" id="rpmMonitorPanel" style="margin-top: 30px; display: none;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
+            <h3 class="panel-title">📈 RPM Monitor</h3>
+            <div style="display: flex; align-items: center; gap: 20px;">
+                <label style="display: flex; align-items: center; gap: 5px; font-size: 14px; cursor: pointer;">
+                    <input type="checkbox" id="rpmRefreshCheckbox" checked style="width: 16px; height: 16px; accent-color: #2ecc71;">
+                    <span style="color: #2ecc71; font-weight: 500;">REFRESH</span>
+                </label>
+                <label style="display: flex; align-items: center; gap: 5px; font-size: 14px; cursor: pointer;">
+                    <input type="checkbox" id="rpmAutoScaleCheckbox" checked style="width: 16px; height: 16px; accent-color: #333;">
+                    <span style="color: #333; font-weight: 500;">Auto scale</span>
+                </label>
+            </div>
+        </div>
+        
+        <!-- RPM Chart -->
+        <div style="background: white; border-radius: 15px; padding: 20px; box-shadow: 0 8px 25px rgba(0, 0, 0, 0.1);">
+            <canvas id="rpmChart" style="max-height: 400px;"></canvas>
+        </div>
+        
+        <!-- Real-time RPM Display -->
+        <div style="text-align: center; margin: 20px 0; padding: 20px; background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%); border-radius: 15px; color: white;">
+            <div style="font-size: 1.2em; margin-bottom: 10px; opacity: 0.9;">Current RPM</div>
+            <div id="rpmValueLarge" style="font-size: 3em; font-weight: bold; text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.3);">0.0</div>
+        </div>
+    </div>
+    
     <!-- Configuration Panel -->
     <div class="control-panel" style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; margin-top: 30px;">
         <h3 class="panel-title" style="color: white; border-color: #3498db;" data-i18n="configuration">System Configuration</h3>
@@ -779,6 +815,16 @@
         let debounceTimer;
         let syncTimer; // Timer for cross-page synchronization
         let displayMode = 'rpm'; // 'rpm' or 'freq' (real input frequency)
+        
+        // RPM Monitor variables
+        let rpmChart = null;
+        let rpmData = [];
+        let timeLabels = [];
+        let rpmStartTime = null;
+        let rpmUpdateInterval = null;
+        let rpmRefreshEnabled = false;
+        let rpmAutoScaleEnabled = true;
+        const maxRpmDataPoints = 100;
         
         // DOM elements
         const elements = {
@@ -987,6 +1033,19 @@
             loadSettings();
             loadConfiguration();
             
+            // Initialize RPM refresh state to match checkbox
+            const rpmRefreshCheckbox = document.getElementById('rpmRefreshCheckbox');
+            rpmRefreshEnabled = rpmRefreshCheckbox.checked;
+            
+            // Start RPM data fetching if monitor is visible and refresh is enabled
+            const rpmMonitorPanel = document.getElementById('rpmMonitorPanel');
+            if (rpmMonitorPanel.style.display !== 'none' && rpmRefreshEnabled) {
+                if (!rpmChart) {
+                    initializeRpmChart();
+                }
+                startRpmDataFetching(true); // Clear data for new session
+            }
+            
             // Load display mode preference (RPM/Real Input Frequency)
             displayMode = localStorage.getItem('displayMode') || 'rpm';
             elements.rpmLabel.textContent = displayMode === 'rpm' ? 'RPM' : 'INPUT HZ';
@@ -1151,6 +1210,28 @@
             elements.languageSelect.addEventListener('change', () => {
                 applyLanguage(elements.languageSelect.value);
             });
+            
+            // RPM Monitor event listeners
+            const rpmMonitorToggle = document.getElementById('rpmMonitorToggle');
+            const rpmRefreshCheckbox = document.getElementById('rpmRefreshCheckbox');
+            const rpmAutoScaleCheckbox = document.getElementById('rpmAutoScaleCheckbox');
+            
+            rpmMonitorToggle.addEventListener('change', function() {
+                toggleRpmMonitor(this.checked);
+            });
+            
+            rpmRefreshCheckbox.addEventListener('change', function() {
+                rpmRefreshEnabled = this.checked;
+                if (this.checked && document.getElementById('rpmMonitorPanel').style.display !== 'none') {
+                    startRpmDataFetching(false); // Don't clear data when resuming
+                } else {
+                    stopRpmDataFetching();
+                }
+            });
+            
+            rpmAutoScaleCheckbox.addEventListener('change', function() {
+                rpmAutoScaleEnabled = this.checked;
+            });
         }
         
         // Debounced update function
@@ -1198,6 +1279,181 @@
             // Show toast notification
             const message = displayMode === 'rpm' ? 'Switched to RPM (Revolutions Per Minute)' : 'Switched to Real Input Frequency (Hz)';
             showToast(message, 'success');
+        }
+        
+        // RPM Monitor Functions
+        function initializeRpmChart() {
+            const ctx = document.getElementById('rpmChart').getContext('2d');
+            
+            rpmChart = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: [...timeLabels],
+                    datasets: [{
+                        label: 'RPM',
+                        data: [...rpmData],
+                        borderColor: '#3498db',
+                        backgroundColor: 'rgba(52, 152, 219, 0.1)',
+                        borderWidth: 2,
+                        fill: true,
+                        tension: 0.3,
+                        pointRadius: 2,
+                        pointHoverRadius: 6
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    animation: false,
+                    scales: {
+                        x: {
+                            title: {
+                                display: true,
+                                text: 'Time (seconds)'
+                            },
+                            grid: {
+                                color: 'rgba(0,0,0,0.1)'
+                            }
+                        },
+                        y: {
+                            title: {
+                                display: true,
+                                text: 'RPM'
+                            },
+                            beginAtZero: true,
+                            grid: {
+                                color: 'rgba(0,0,0,0.1)'
+                            }
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            display: true,
+                            position: 'top'
+                        }
+                    }
+                }
+            });
+        }
+        
+        function toggleRpmMonitor(show) {
+            const panel = document.getElementById('rpmMonitorPanel');
+            if (show) {
+                panel.style.display = 'block';
+                if (!rpmChart) {
+                    initializeRpmChart();
+                }
+                if (rpmRefreshEnabled) {
+                    startRpmDataFetching(true); // Clear data for new monitoring session
+                }
+            } else {
+                panel.style.display = 'none';
+                stopRpmDataFetching();
+            }
+        }
+        
+        function startRpmDataFetching(clearData = false) {
+            if (rpmUpdateInterval) return;
+            
+            // Clear previous data only when explicitly requested (new monitoring session)
+            if (clearData) {
+                rpmData.length = 0;
+                timeLabels.length = 0;
+                rpmStartTime = Date.now();
+            } else if (rpmData.length === 0) {
+                // If no data exists, start fresh
+                rpmStartTime = Date.now();
+            } else {
+                // If data exists and we're resuming, adjust start time to continue timeline
+                const lastTimeLabel = parseFloat(timeLabels[timeLabels.length - 1]);
+                rpmStartTime = Date.now() - (lastTimeLabel * 1000);
+            }
+            
+            fetchRpmData(); // Initial fetch
+            rpmUpdateInterval = setInterval(fetchRpmData, 100); // Update every 100ms
+        }
+        
+        function stopRpmDataFetching() {
+            if (rpmUpdateInterval) {
+                clearInterval(rpmUpdateInterval);
+                rpmUpdateInterval = null;
+            }
+            // Ensure the flag is properly set to false
+            rpmRefreshEnabled = false;
+        }
+        
+        async function fetchRpmData() {
+            // Early return if refresh is disabled
+            if (!rpmRefreshEnabled) {
+                return;
+            }
+            
+            try {
+                const response = await fetch('/api/rpm');
+                if (!response.ok) throw new Error('Network response was not ok');
+                
+                const data = await response.json();
+                
+                // Double-check that refresh is still enabled before updating
+                if (!rpmRefreshEnabled) {
+                    return;
+                }
+                
+                // Update real-time display
+                document.getElementById('rpmValueLarge').textContent = data.rpm.toFixed(1);
+                
+                // Add to chart data
+                const elapsedMs = Date.now() - rpmStartTime;
+                const elapsedSeconds = (elapsedMs / 1000).toFixed(3);
+                
+                rpmData.push(data.rpm);
+                timeLabels.push(elapsedSeconds);
+                
+                // Keep only last N data points
+                if (rpmData.length > maxRpmDataPoints) {
+                    rpmData.shift();
+                    timeLabels.shift();
+                }
+                
+                // Update Y-axis scaling if auto scale is enabled
+                if (rpmAutoScaleEnabled && rpmData.length > 0) {
+                    const maxRpm = Math.max(...rpmData);
+                    const minRpm = Math.min(...rpmData);
+                    
+                    if (minRpm === maxRpm) {
+                        // All values are the same, set a reasonable range
+                        rpmChart.options.scales.y.min = Math.max(0, minRpm - 100);
+                        rpmChart.options.scales.y.max = maxRpm + 100;
+                    } else if (minRpm >= 0 && maxRpm <= 1000) {
+                        // Low RPM range, start from zero
+                        rpmChart.options.scales.y.beginAtZero = true;
+                        rpmChart.options.scales.y.min = 0;
+                        rpmChart.options.scales.y.max = undefined;
+                    } else {
+                        // Higher RPM range, optimize for data
+                        rpmChart.options.scales.y.beginAtZero = false;
+                        const range = maxRpm - minRpm;
+                        const padding = range * 0.1;
+                        rpmChart.options.scales.y.min = Math.max(0, minRpm - padding);
+                        rpmChart.options.scales.y.max = undefined;
+                    }
+                } else {
+                    // Fixed scale mode
+                    rpmChart.options.scales.y.beginAtZero = true;
+                    rpmChart.options.scales.y.min = 0;
+                    rpmChart.options.scales.y.max = undefined;
+                }
+                
+                // Update chart data - double check refresh is still enabled
+                if (rpmChart && rpmRefreshEnabled) {
+                    rpmChart.data.labels = [...timeLabels];
+                    rpmChart.data.datasets[0].data = [...rpmData];
+                    rpmChart.update('none');
+                }
+                
+            } catch (error) {
+                console.error('Error fetching RPM data:', error);
+            }
         }
         
         // Update max frequency limit

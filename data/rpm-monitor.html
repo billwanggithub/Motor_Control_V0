@@ -445,27 +445,36 @@
             
             <!-- Real-time RPM Display -->
             <div class="rpm-realtime">
-                <div class="rpm-value-large" id="rpmValueLarge">0.0</div>
-                <div class="rpm-label-large">RPM</div>
-                <div class="rpm-stats">
-                    <div class="rpm-stat">
-                        <div class="rpm-stat-value" id="inputFreqValue">0.0</div>
-                        <div class="rpm-stat-label">Input Hz</div>
+                <div style="display: flex; align-items: center; justify-content: space-between; position: relative; z-index: 1;">
+                    <div style="display: flex; align-items: center; gap: 15px;">
+                        <div style="font-size: 1.5em; color: rgba(255, 255, 255, 0.9); font-weight: 500;">RPM</div>
+                        <div class="rpm-value-large" id="rpmValueLarge" style="font-size: 3.5em; margin: 0;">0.0</div>
                     </div>
-                    <div class="rpm-stat">
-                        <div class="rpm-stat-value" id="currentDuty">0.0</div>
-                        <div class="rpm-stat-label">% Duty</div>
-                    </div>
-                    <div class="rpm-stat">
-                        <div class="rpm-stat-value" id="currentFreq">0</div>
-                        <div class="rpm-stat-label">PWM Hz</div>
+                    <div style="display: flex; align-items: center; gap: 20px; font-size: 1.2em; color: rgba(255, 255, 255, 0.9);">
+                        <div style="text-align: center;">
+                            <div style="font-weight: 500;">Frequency</div>
+                            <div id="inputFreqValue" style="font-size: 1.3em; font-weight: bold;">0.0</div>
+                        </div>
                     </div>
                 </div>
             </div>
             
             <!-- RPM Chart -->
             <div class="chart-container">
-                <div class="chart-title">📈 RPM vs Time Chart</div>
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
+                    <div class="chart-title">📈 RPM Chart</div>
+                    <div style="display: flex; align-items: center; gap: 20px;">
+                        <label style="display: flex; align-items: center; gap: 5px; font-size: 14px; cursor: pointer;">
+                            <input type="checkbox" id="refreshCheckbox" checked style="width: 16px; height: 16px; accent-color: #2ecc71;">
+                            <span style="color: #2ecc71; font-weight: 500;">REFRESH</span>
+                        </label>
+                        <label style="display: flex; align-items: center; gap: 5px; font-size: 14px; cursor: pointer;">
+                            <input type="checkbox" id="autoScaleCheckbox" checked style="width: 16px; height: 16px; accent-color: #333;">
+                            <span style="color: #333; font-weight: 500;">Auto scale</span>
+                        </label>
+                        <button class="btn btn-secondary btn-small" id="resetChartBtn" style="background: #e74c3c; color: white;">RESET</button>
+                    </div>
+                </div>
                 <div class="chart-wrapper">
                     <canvas id="rpmChart"></canvas>
                 </div>
@@ -527,6 +536,10 @@
         let maxDataPoints = 60; // Show last 60 data points
         let updateInterval = 500; // Update every 500ms for quick response
         let connected = false;
+        let startTime = null; // Track when monitoring started
+        let refreshEnabled = true; // Control data refresh
+        let autoScaleEnabled = true; // Control auto scaling
+        let dataUpdateIntervalId = null; // Store interval ID for control
         
         // Chart.js configuration
         const chartConfig = {
@@ -555,7 +568,7 @@
                     x: {
                         title: {
                             display: true,
-                            text: 'Time'
+                            text: 'Time (seconds)'
                         },
                         ticks: {
                             maxTicksLimit: 10
@@ -566,7 +579,9 @@
                             display: true,
                             text: 'RPM'
                         },
-                        beginAtZero: true
+                        beginAtZero: true,
+                        min: 0,
+                        max: undefined // Will be set dynamically based on autoScaleEnabled
                     }
                 },
                 plugins: {
@@ -608,8 +623,49 @@
             }
         }
         
+        // Reset chart data and timing
+        function resetChart() {
+            rpmData.length = 0;
+            timeLabels.length = 0;
+            startTime = null; // Reset start time
+            rpmChart.update();
+            console.log('Chart reset');
+        }
+        
+        // Update Y-axis scaling based on auto scale setting
+        function updateYAxisScaling() {
+            if (autoScaleEnabled) {
+                rpmChart.options.scales.y.max = undefined; // Auto scale
+            } else {
+                // Set fixed scale based on current max value or a reasonable default
+                const maxRpm = Math.max(...rpmData, 35000); // Use current max or 35000 as minimum
+                rpmChart.options.scales.y.max = Math.ceil(maxRpm / 5000) * 5000; // Round up to nearest 5000
+            }
+            rpmChart.update('none');
+        }
+        
+        // Control data refresh
+        function toggleDataRefresh(enabled) {
+            refreshEnabled = enabled;
+            if (enabled && !dataUpdateIntervalId) {
+                // Start data fetching
+                fetchRPMData(); // Initial fetch
+                dataUpdateIntervalId = setInterval(fetchRPMData, updateInterval);
+                console.log('Data refresh enabled');
+            } else if (!enabled && dataUpdateIntervalId) {
+                // Stop data fetching
+                clearInterval(dataUpdateIntervalId);
+                dataUpdateIntervalId = null;
+                console.log('Data refresh disabled');
+            }
+        }
+        
         // Fetch RPM data
         async function fetchRPMData() {
+            if (!refreshEnabled) {
+                return; // Skip if refresh is disabled
+            }
+            
             try {
                 const response = await fetch('/api/rpm');
                 if (!response.ok) throw new Error('Network response was not ok');
@@ -620,29 +676,36 @@
                 // Update real-time display
                 document.getElementById('rpmValueLarge').textContent = data.rpm.toFixed(1);
                 document.getElementById('inputFreqValue').textContent = data.realInputFrequency.toFixed(2);
-                document.getElementById('currentDuty').textContent = data.duty.toFixed(1);
-                document.getElementById('currentFreq').textContent = data.frequency;
                 
                 // Sync duty controls with API data
-                document.getElementById('dutySlider').value = data.duty;
-                document.getElementById('dutyInput').value = data.duty;
+                const dutySlider = document.getElementById('dutySlider');
+                const dutyInput = document.getElementById('dutyInput');
+                if (dutySlider) dutySlider.value = data.duty;
+                if (dutyInput) dutyInput.value = data.duty;
                 
                 // Update localStorage for cross-page synchronization
                 localStorage.setItem('currentDuty', data.duty.toString());
                 
                 // Add to chart data
-                const now = new Date();
-                const timeLabel = now.getHours().toString().padStart(2, '0') + ':' + 
-                                now.getMinutes().toString().padStart(2, '0') + ':' + 
-                                now.getSeconds().toString().padStart(2, '0');
+                if (startTime === null) {
+                    startTime = Date.now(); // Initialize start time on first data point
+                }
+                
+                const elapsedMs = Date.now() - startTime;
+                const elapsedSeconds = (elapsedMs / 1000).toFixed(3); // Convert to seconds with millisecond precision
                 
                 rpmData.push(data.rpm);
-                timeLabels.push(timeLabel);
+                timeLabels.push(elapsedSeconds);
                 
                 // Keep only last N data points
                 if (rpmData.length > maxDataPoints) {
                     rpmData.shift();
                     timeLabels.shift();
+                }
+                
+                // Update Y-axis scaling if auto scale is enabled
+                if (autoScaleEnabled) {
+                    updateYAxisScaling();
                 }
                 
                 // Update chart
@@ -696,6 +759,7 @@
             const dutyDownBtn = document.getElementById('dutyDownBtn');
             const stopBtn = document.getElementById('stopBtn');
             const refreshBtn = document.getElementById('refreshBtn');
+            const resetChartBtn = document.getElementById('resetChartBtn');
             
             // Sync slider and input
             dutySlider.addEventListener('input', function() {
@@ -757,6 +821,28 @@
                 fetchRPMData();
             });
             
+            // Reset chart button
+            resetChartBtn.addEventListener('click', function() {
+                resetChart();
+            });
+            
+            // Checkbox controls
+            const refreshCheckbox = document.getElementById('refreshCheckbox');
+            const autoScaleCheckbox = document.getElementById('autoScaleCheckbox');
+            
+            // Refresh checkbox
+            refreshCheckbox.addEventListener('change', function() {
+                refreshEnabled = this.checked;
+                toggleDataRefresh(this.checked);
+            });
+            
+            // Auto scale checkbox
+            autoScaleCheckbox.addEventListener('change', function() {
+                autoScaleEnabled = this.checked;
+                updateYAxisScaling();
+                console.log('Auto scale:', autoScaleEnabled ? 'enabled' : 'disabled');
+            });
+            
             // Preset buttons
             document.querySelectorAll('.preset-btn').forEach(btn => {
                 btn.addEventListener('click', function() {
@@ -802,8 +888,7 @@
             }
             
             // Start data fetching
-            fetchRPMData(); // Initial fetch
-            setInterval(fetchRPMData, updateInterval);
+            toggleDataRefresh(refreshEnabled); // Use the new controlled data refresh
             
             console.log('RPM Monitor initialized');
         }

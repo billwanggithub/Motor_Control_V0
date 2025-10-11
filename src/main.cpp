@@ -86,6 +86,7 @@ volatile uint32_t pulseInterval = 0;
 float currentRPM = 0.0;
 uint32_t systemStartTime = 0;
 bool wifiConnected = false;
+bool webServerStarted = false;
 SystemState currentSystemState = SYSTEM_BLE_PROVISIONING;
 
 // Timers
@@ -193,7 +194,9 @@ void loop() {
             
             // Debug print every 10 seconds in WIFI_CONNECTED state
             if (currentSystemState == SYSTEM_WIFI_CONNECTED && currentTime - lastDebugPrint >= 10000) {
-                Serial.printf("📊 State: WIFI_CONNECTED | Web Server: Running | IP: %s\n", WiFi.localIP().toString().c_str());
+                Serial.printf("📊 State: WIFI_CONNECTED | Web Server: %s | IP: %s\n", 
+                             webServerStarted ? "Running" : "Waiting for START_WEB", 
+                             WiFi.localIP().toString().c_str());
                 lastDebugPrint = currentTime;
             }
             
@@ -440,28 +443,40 @@ void setupWebServer() {
         
         bool updated = false;
         String message = "";
+        String errorMessage = "";
         
         if (server.hasArg("frequency")) {
             uint32_t freq = server.arg("frequency").toInt();
             if (freq >= 10 && freq <= 500000) {
+                Serial.printf("📊 Setting PWM frequency to: %d Hz\n", freq);
                 setPWMFrequency(freq);
                 updated = true;
                 message += "Frequency: " + String(freq) + "Hz ";
+            } else {
+                errorMessage += "Invalid frequency range (10-500000Hz). ";
             }
         }
         if (server.hasArg("duty")) {
             float duty = server.arg("duty").toFloat();
             if (duty >= 0.0 && duty <= 100.0) {
+                Serial.printf("📊 Setting PWM duty to: %.1f%%\n", duty);
                 setPWMDuty(duty);
                 updated = true;
                 message += "Duty: " + String(duty) + "% ";
+            } else {
+                errorMessage += "Invalid duty range (0-100%). ";
             }
         }
         
-        if (updated) {
+        if (updated && errorMessage.length() == 0) {
+            Serial.printf("✅ PWM updated successfully: %s\n", message.c_str());
             server.send(200, "application/json", "{\"success\":true,\"message\":\"" + message + "\"}");
+        } else if (errorMessage.length() > 0) {
+            Serial.printf("❌ PWM update failed: %s\n", errorMessage.c_str());
+            server.send(400, "application/json", "{\"success\":false,\"message\":\"" + errorMessage + "\"}");
         } else {
-            server.send(400, "application/json", "{\"success\":false,\"message\":\"Invalid parameters\"}");
+            Serial.println("❌ PWM update failed: No valid parameters provided");
+            server.send(400, "application/json", "{\"success\":false,\"message\":\"No valid parameters provided\"}");
         }
     });
     
@@ -682,6 +697,7 @@ void setupWebServer() {
     
     server.begin();
     Serial.println("✅ Web server started");
+    webServerStarted = true;
 }
 
 void setPWMFrequency(uint32_t frequency) {
@@ -724,15 +740,18 @@ void setPWMFrequency(uint32_t frequency) {
             maxDuty = (1 << 8) - 1;  // 255
             result = ledc_timer_config(&timer_config);
             resolution = LEDC_TIMER_8_BIT;
+            Serial.printf("🔄 Fallback to 8-bit resolution, result: %s\n", esp_err_to_name(result));
         }
         if (result != ESP_OK && resolution > LEDC_TIMER_7_BIT) {
             timer_config.duty_resolution = LEDC_TIMER_7_BIT;
             maxDuty = (1 << 7) - 1;  // 127
             result = ledc_timer_config(&timer_config);
             resolution = LEDC_TIMER_7_BIT;
+            Serial.printf("🔄 Fallback to 7-bit resolution, result: %s\n", esp_err_to_name(result));
         }
         if (result != ESP_OK) {
             Serial.printf("❌ LEDC timer config still failed after fallbacks: %s\n", esp_err_to_name(result));
+            return; // Exit early if timer config completely fails
         }
     }
     
@@ -745,15 +764,28 @@ void setPWMFrequency(uint32_t frequency) {
         esp_err_t duty_result = ledc_set_duty(PWM_MODE, PWM_CHANNEL, maxDuty);
         if (duty_result == ESP_OK) {
             dutyValue = maxDuty;
+            esp_err_t update_result = ledc_update_duty(PWM_MODE, PWM_CHANNEL);
+            if (update_result != ESP_OK) {
+                Serial.printf("⚠️ LEDC update duty failed: %s\n", esp_err_to_name(update_result));
+            }
+        } else {
+            Serial.printf("⚠️ LEDC set duty failed: %s\n", esp_err_to_name(duty_result));
         }
     } else {
         dutyValue = (uint32_t)(motorSettings.duty * maxDuty / 100.0);
+        esp_err_t duty_result = ledc_set_duty(PWM_MODE, PWM_CHANNEL, dutyValue);
+        if (duty_result != ESP_OK) {
+            Serial.printf("⚠️ LEDC set duty failed: %s\n", esp_err_to_name(duty_result));
+        } else {
+            esp_err_t update_result = ledc_update_duty(PWM_MODE, PWM_CHANNEL);
+            if (update_result != ESP_OK) {
+                Serial.printf("⚠️ LEDC update duty failed: %s\n", esp_err_to_name(update_result));
+            }
+        }
     }
-    ledc_set_duty(PWM_MODE, PWM_CHANNEL, dutyValue);
-    ledc_update_duty(PWM_MODE, PWM_CHANNEL);
     
-    Serial.printf("PWM frequency set to: %d Hz (resolution: %d-bit, max_duty: %d)\n", 
-                  frequency, resolution, maxDuty);
+    Serial.printf("✅ PWM frequency set to: %d Hz (resolution: %d-bit, max_duty: %d, duty_value: %d)\n", 
+                  frequency, resolution, maxDuty, dutyValue);
 }
 
 void setPWMDuty(float duty) {
@@ -800,11 +832,21 @@ void setPWMDuty(float duty) {
             .duty = 0,
             .hpoint = 0
         };
-        ledc_channel_config(&channel_config);
+        esp_err_t channel_result = ledc_channel_config(&channel_config);
+        if (channel_result != ESP_OK) {
+            Serial.printf("⚠️ LEDC channel config failed: %s\n", esp_err_to_name(channel_result));
+            // Try to recover by just setting the duty without reconfiguring
+        }
         
         dutyValue = (uint32_t)(duty * maxDuty / 100.0);
-        ledc_set_duty(PWM_MODE, PWM_CHANNEL, dutyValue);
-        ledc_update_duty(PWM_MODE, PWM_CHANNEL);
+        esp_err_t duty_result = ledc_set_duty(PWM_MODE, PWM_CHANNEL, dutyValue);
+        if (duty_result != ESP_OK) {
+            Serial.printf("⚠️ LEDC set duty failed: %s\n", esp_err_to_name(duty_result));
+        }
+        esp_err_t update_result = ledc_update_duty(PWM_MODE, PWM_CHANNEL);
+        if (update_result != ESP_OK) {
+            Serial.printf("⚠️ LEDC update duty failed: %s\n", esp_err_to_name(update_result));
+        }
         Serial.printf("PWM duty set to: %.1f%% (value: %d, max: %d)\n", duty, dutyValue, maxDuty);
     }
 }

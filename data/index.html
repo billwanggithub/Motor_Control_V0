@@ -1063,7 +1063,7 @@
                 
                 const data = await response.json();
                 
-                if (response.ok && data.status === 'OK') {
+                if (response.ok && data.success === true) {
                     updateStatusDisplay();
                     showToast('PWM settings updated successfully', 'success');
                 } else {
@@ -1159,7 +1159,7 @@
                 
                 const data = await response.json();
                 
-                if (data.status === 'OK') {
+                if (data.success === true) {
                     showToast(t('settings-saved'), 'success');
                 } else {
                     showToast(t('error-saving'), 'error');
@@ -1179,7 +1179,7 @@
                 
                 const data = await response.json();
                 
-                if (data.status === 'OK') {
+                if (data.success === true) {
                     // Update controls with loaded values
                     elements.freqSlider.value = data.frequency;
                     elements.freqInput.value = data.frequency;

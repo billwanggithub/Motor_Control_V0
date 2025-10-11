@@ -622,8 +622,7 @@
         
         <!-- RPM Monitor Section -->
         <div class="control-panel" id="rpmMonitorPanel" style="margin-top: 15px; display: none;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
-                <h3 class="panel-title">📈 RPM Monitor</h3>
+            <div style="display: flex; justify-content: flex-end; align-items: center; margin-bottom: 20px;">
                 <div style="display: flex; align-items: center; gap: 20px;">
                     <label style="display: flex; align-items: center; gap: 5px; font-size: 14px; cursor: pointer;">
                         <input type="checkbox" id="rpmRefreshCheckbox" checked style="width: 16px; height: 16px; accent-color: #2ecc71;">
@@ -633,6 +632,9 @@
                         <input type="checkbox" id="rpmAutoScaleCheckbox" checked style="width: 16px; height: 16px; accent-color: #333;">
                         <span style="color: #333; font-weight: 500;">Auto scale</span>
                     </label>
+                    <button id="rpmResetBtn" class="btn btn-secondary btn-small" style="padding: 6px 12px; font-size: 12px; display: flex; align-items: center; gap: 5px;">
+                        🔄 Reset
+                    </button>
                 </div>
             </div>
             
@@ -1202,6 +1204,7 @@
             const rpmMonitorToggle = document.getElementById('rpmMonitorToggle');
             const rpmRefreshCheckbox = document.getElementById('rpmRefreshCheckbox');
             const rpmAutoScaleCheckbox = document.getElementById('rpmAutoScaleCheckbox');
+            const rpmResetBtn = document.getElementById('rpmResetBtn');
             
             rpmMonitorToggle.addEventListener('change', function() {
                 toggleRpmMonitor(this.checked);
@@ -1218,6 +1221,10 @@
             
             rpmAutoScaleCheckbox.addEventListener('change', function() {
                 rpmAutoScaleEnabled = this.checked;
+            });
+            
+            rpmResetBtn.addEventListener('click', function() {
+                resetRpmData();
             });
         }
         
@@ -1325,11 +1332,17 @@
         
         function toggleRpmMonitor(show) {
             const panel = document.getElementById('rpmMonitorPanel');
+            const rpmRefreshCheckbox = document.getElementById('rpmRefreshCheckbox');
+            
             if (show) {
                 panel.style.display = 'block';
                 if (!rpmChart) {
                     initializeRpmChart();
                 }
+                
+                // Sync the refresh enabled state with the checkbox
+                rpmRefreshEnabled = rpmRefreshCheckbox.checked;
+                
                 if (rpmRefreshEnabled) {
                     startRpmDataFetching(true); // Clear data for new monitoring session
                 }
@@ -1438,6 +1451,32 @@
             } catch (error) {
                 console.error('Error fetching RPM data:', error);
             }
+        }
+        
+        // Reset RPM data and chart
+        function resetRpmData() {
+            // Clear the data arrays
+            rpmData.length = 0;
+            timeLabels.length = 0;
+            
+            // Reset the start time
+            rpmStartTime = Date.now();
+            
+            // Update the chart immediately if it exists
+            if (rpmChart) {
+                rpmChart.data.labels = [];
+                rpmChart.data.datasets[0].data = [];
+                
+                // Reset scale options to defaults
+                rpmChart.options.scales.y.beginAtZero = true;
+                rpmChart.options.scales.y.min = 0;
+                rpmChart.options.scales.y.max = undefined;
+                
+                rpmChart.update();
+            }
+            
+            // Show confirmation toast
+            showToast('RPM data reset successfully', 'success');
         }
         
         // Update max frequency limit

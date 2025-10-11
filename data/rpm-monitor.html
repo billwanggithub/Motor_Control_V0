@@ -398,8 +398,8 @@
                 <div class="rpm-label-large">RPM</div>
                 <div class="rpm-stats">
                     <div class="rpm-stat">
-                        <div class="rpm-stat-value" id="rpsValue">0.0</div>
-                        <div class="rpm-stat-label">RPS</div>
+                        <div class="rpm-stat-value" id="inputFreqValue">0.0</div>
+                        <div class="rpm-stat-label">Input Hz</div>
                     </div>
                     <div class="rpm-stat">
                         <div class="rpm-stat-value" id="currentDuty">0.0</div>
@@ -407,7 +407,7 @@
                     </div>
                     <div class="rpm-stat">
                         <div class="rpm-stat-value" id="currentFreq">0</div>
-                        <div class="rpm-stat-label">Hz</div>
+                        <div class="rpm-stat-label">PWM Hz</div>
                     </div>
                 </div>
             </div>
@@ -554,7 +554,7 @@
                 
                 // Update real-time display
                 document.getElementById('rpmValueLarge').textContent = data.rpm.toFixed(1);
-                document.getElementById('rpsValue').textContent = (data.rpm / 60).toFixed(2);
+                document.getElementById('inputFreqValue').textContent = data.inputFrequency.toFixed(2);
                 document.getElementById('currentDuty').textContent = data.duty.toFixed(1);
                 document.getElementById('currentFreq').textContent = data.frequency;
                 

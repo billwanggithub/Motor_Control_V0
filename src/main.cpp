@@ -85,6 +85,7 @@ volatile uint32_t currentCaptureTime = 0;
 volatile uint32_t capturePeriod = 0;
 volatile bool newCaptureAvailable = false;
 float currentRPM = 0.0;
+float currentInputFrequency = 0.0;  // Real tachometer input frequency in Hz
 uint32_t systemStartTime = 0;
 bool wifiConnected = false;
 bool webServerStarted = false;
@@ -513,10 +514,18 @@ void setupWebServer() {
         
         JsonDocument doc;
         doc["rpm"] = currentRPM;
-        doc["rps"] = currentRPM / 60.0;  // Add RPS (Revolutions Per Second)
+        doc["realInputFrequency"] = currentInputFrequency;  // Real tachometer input frequency in Hz
         doc["polePairs"] = motorSettings.polePairs;
         doc["frequency"] = motorSettings.frequency;
         doc["duty"] = motorSettings.duty;
+        
+        // Calculate input frequency from RPM and pole pairs
+        // Input frequency = (RPM / 60) * pole pairs
+        float inputFrequency = 0.0;
+        if (currentRPM > 0) {
+            inputFrequency = (currentRPM / 60.0) * (float)motorSettings.polePairs;
+        }
+        doc["inputFrequency"] = inputFrequency;
         
         String response;
         serializeJson(doc, response);
@@ -958,6 +967,9 @@ void updateRPM() {
             float calibrationFactor = 1.0; // Start with no calibration, adjust if needed
             float calibratedFrequency = measuredFrequency * calibrationFactor;
             
+            // Store the real input frequency from tachometer
+            currentInputFrequency = calibratedFrequency;
+            
             // Calculate RPM: frequency (Hz) * 60 (seconds/minute) / pole pairs
             // For electrical frequency to mechanical RPM conversion
             currentRPM = (calibratedFrequency * 60.0) / (float)motorSettings.polePairs;
@@ -985,6 +997,7 @@ void updateRPM() {
         // If it's been too long since last capture (>1 second), assume motor stopped
         if (millis() - lastCaptureProcessTime > 1000) {
             currentRPM = 0.0;
+            currentInputFrequency = 0.0;  // No real tachometer signal
             
             // Fallback to simulation mode using PWM frequency if no real signal
             if (motorSettings.duty > 0) {
@@ -1055,7 +1068,7 @@ String getSystemStatus() {
     doc["polePairs"] = motorSettings.polePairs;
     doc["maxFrequency"] = motorSettings.maxFrequency;
     doc["rpm"] = currentRPM;
-    doc["rps"] = currentRPM / 60.0;  // Add RPS (Revolutions Per Second)
+    doc["realInputFrequency"] = currentInputFrequency;  // Real tachometer input frequency in Hz
     doc["uptime"] = getSystemUptime();
     doc["wifiConnected"] = wifiConnected;
     doc["wifiIP"] = WiFi.localIP().toString();

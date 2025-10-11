@@ -19,11 +19,53 @@
             padding: 20px;
         }
         
-        .container {
+        .page-wrapper {
             max-width: 1200px;
             margin: 0 auto;
+            background: transparent;
+        }
+        
+        .language-bar {
+            background: rgba(255, 255, 255, 0.9);
+            padding: 10px 20px;
+            text-align: right;
+            border-radius: 10px 10px 0 0;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+            backdrop-filter: blur(5px);
+        }
+        
+        .language-bar label {
+            font-weight: bold;
+            margin-right: 10px;
+            color: #2c3e50;
+            font-size: 14px;
+        }
+        
+        .language-bar select {
+            background: white;
+            border: 2px solid #ddd;
+            border-radius: 8px;
+            padding: 5px 10px;
+            font-size: 14px;
+            min-width: 130px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+        
+        .language-bar select:hover {
+            border-color: #667eea;
+            transform: translateY(-1px);
+        }
+        
+        .language-bar select:focus {
+            outline: none;
+            border-color: #667eea;
+            box-shadow: 0 0 10px rgba(102, 126, 234, 0.3);
+        }
+        
+        .container {
             background: rgba(255, 255, 255, 0.95);
-            border-radius: 20px;
+            border-radius: 0 0 20px 20px;
             box-shadow: 0 20px 40px rgba(0, 0, 0, 0.1);
             padding: 30px;
             backdrop-filter: blur(10px);
@@ -469,20 +511,22 @@
     </style>
 </head>
 <body>
-    <div class="container">
-        <div class="header">
-            <div class="header-content">
-                <h1 class="title" id="pageTitle">ESP32 Motor Control</h1>
-                <p class="subtitle" id="pageSubtitle">PWM & RPM Monitor</p>
-            </div>
-            
-            <!-- Language Selector -->
-            <div style="position: absolute; top: 20px; right: 20px;">
-                <select id="languageSelect" class="select-dropdown" style="min-width: 120px;">
-                    <option value="en">English</option>
-                    <option value="zh-CN">简体中文</option>
-                </select>
-            </div>
+    <div class="page-wrapper">
+        <!-- Language Selector Bar at the Top -->
+        <div class="language-bar">
+            <label for="languageSelect" data-i18n="language">🌐 Language:</label>
+            <select id="languageSelect" class="select-dropdown">
+                <option value="en">🇺🇸 English</option>
+                <option value="zh-CN">🇨🇳 简体中文</option>
+            </select>
+        </div>
+        
+        <div class="container">
+            <div class="header">
+                <div class="header-content">
+                    <h1 class="title" id="pageTitle">ESP32 Motor Control</h1>
+                    <p class="subtitle" id="pageSubtitle">PWM & RPM Monitor</p>
+                </div>
             
             <!-- Status Group for BLE and WiFi -->
             <div class="status-group">
@@ -525,7 +569,7 @@
         
         <div class="rpm-display">
             <div class="rpm-value" id="rpmValue">0.0</div>
-            <div class="rpm-label">RPM</div>
+            <div class="rpm-label" id="rpmLabel" onclick="toggleRpmRps()" style="cursor: pointer; user-select: none;" title="Click to switch between RPM and RPS">RPM</div>
         </div>
         
         <!-- PWM Control Group - Vertical Layout as per specification -->
@@ -686,10 +730,12 @@
         // Global variables
         let updateInterval;
         let debounceTimer;
+        let displayMode = 'rpm'; // 'rpm' or 'rps'
         
         // DOM elements
         const elements = {
             rpmValue: document.getElementById('rpmValue'),
+            rpmLabel: document.getElementById('rpmLabel'),
             polePairsSelect: document.getElementById('polePairsSelect'),
             freqSlider: document.getElementById('freqSlider'),
             freqInput: document.getElementById('freqInput'),
@@ -726,6 +772,9 @@
         // Translation dictionaries
         const translations = {
             en: {
+                // Language selector
+                'language': 'Language',
+                
                 // Header
                 'wifi': 'WiFi',
                 'ble': 'BLE',
@@ -784,6 +833,9 @@
                 'error-pwm': 'Error updating PWM settings'
             },
             'zh-CN': {
+                // Language selector
+                'language': '语言',
+                
                 // Header
                 'wifi': 'WiFi',
                 'ble': '蓝牙',
@@ -886,6 +938,10 @@
             startUpdateLoop();
             loadSettings();
             loadConfiguration();
+            
+            // Load display mode preference (RPM/RPS)
+            displayMode = localStorage.getItem('displayMode') || 'rpm';
+            elements.rpmLabel.textContent = displayMode.toUpperCase();
             
             // Load language preference
             fetch('/api/config')
@@ -1011,6 +1067,22 @@
             updatePWM();
         }
         
+        // Toggle between RPM and RPS display
+        function toggleRpmRps() {
+            displayMode = displayMode === 'rpm' ? 'rps' : 'rpm';
+            elements.rpmLabel.textContent = displayMode.toUpperCase();
+            
+            // Update the display immediately with current data
+            updateStatusDisplay();
+            
+            // Save preference to localStorage
+            localStorage.setItem('displayMode', displayMode);
+            
+            // Show toast notification
+            const message = displayMode === 'rpm' ? 'Switched to RPM (Revolutions Per Minute)' : 'Switched to RPS (Revolutions Per Second)';
+            showToast(message, 'success');
+        }
+        
         // Update max frequency limit
         async function updateMaxFrequencyLimit() {
             const maxFreq = parseInt(elements.maxFreqSelect.value);
@@ -1104,8 +1176,13 @@
                 const response = await fetch('/api/status');
                 const data = await response.json();
                 
-                // Update RPM display
-                elements.rpmValue.textContent = data.rpm.toFixed(1);
+                // Update RPM/RPS display based on current mode
+                if (displayMode === 'rpm') {
+                    elements.rpmValue.textContent = data.rpm.toFixed(1);
+                } else {
+                    const rps = data.rps || (data.rpm / 60.0); // Use RPS from API or calculate if not available
+                    elements.rpmValue.textContent = rps.toFixed(2);
+                }
                 
                 // Update status panel
                 elements.statusFreq.textContent = `${data.frequency} Hz`;
@@ -1344,5 +1421,6 @@
             }
         });
     </script>
+    </div> <!-- Close page-wrapper -->
 </body>
 </html>

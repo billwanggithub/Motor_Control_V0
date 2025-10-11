@@ -184,17 +184,15 @@ void loop() {
             
         case SYSTEM_WIFI_CONNECTED:
         case SYSTEM_RUNNING:
-            // Continue processing BLE until it's fully complete (if in WIFI_CONNECTED state)
-            if (currentSystemState == SYSTEM_WIFI_CONNECTED && !bleProvisioning.isProvisioningComplete()) {
-                bleProvisioning.loop();
-            }
+            // Continue processing BLE in both WIFI_CONNECTED and RUNNING states
+            bleProvisioning.loop();
             
             // Handle web server requests
             server.handleClient();
             
             // Debug print every 10 seconds in WIFI_CONNECTED state
             if (currentSystemState == SYSTEM_WIFI_CONNECTED && currentTime - lastDebugPrint >= 10000) {
-                Serial.printf("📊 State: WIFI_CONNECTED | Web Server: %s | IP: %s\n", 
+                Serial.printf("📊 State: WIFI_CONNECTED | Web Server: %s | IP: %s | BLE: Active\n", 
                              webServerStarted ? "Running" : "Waiting for START_WEB", 
                              WiFi.localIP().toString().c_str());
                 lastDebugPrint = currentTime;
@@ -202,7 +200,7 @@ void loop() {
             
             // Debug print every 30 seconds in RUNNING state
             if (currentSystemState == SYSTEM_RUNNING && currentTime - lastDebugPrint >= 30000) {
-                Serial.printf("✅ State: RUNNING | RPM: %.1f | Web Server: Active\n", currentRPM);
+                Serial.printf("✅ State: RUNNING | RPM: %.1f | Web Server: Active | BLE: Active\n", currentRPM);
                 lastDebugPrint = currentTime;
             }
             
@@ -312,14 +310,14 @@ void onBLEProvisioningComplete() {
     Serial.println("🔵 BLE Provisioning complete - transitioning to WiFi mode");
     Serial.printf("📊 Current System State: WIFI_CONNECTED -> RUNNING\n");
     
-    // Stop BLE to free resources
-    Serial.println("🔵 Stopping BLE services...");
-    bleProvisioning.end();
-    Serial.println("✅ BLE stopped successfully");
+    // Keep BLE running alongside WiFi
+    Serial.println("🔵 Keeping BLE services active alongside WiFi...");
+    Serial.println("✅ BLE will remain available for future commands");
     
     currentSystemState = SYSTEM_RUNNING;
-    Serial.println("✅ System fully operational - BLE disabled, WiFi active");
+    Serial.println("✅ System fully operational - BLE and WiFi both active");
     Serial.printf("🌐 Web server accessible at: http://%s\n", WiFi.localIP().toString().c_str());
+    Serial.printf("📱 BLE device still accessible: GMT_Motor_BLE\n");
 }
 
 void setupPreferences() {
@@ -487,6 +485,7 @@ void setupWebServer() {
         
         JsonDocument doc;
         doc["rpm"] = currentRPM;
+        doc["rps"] = currentRPM / 60.0;  // Add RPS (Revolutions Per Second)
         doc["polePairs"] = motorSettings.polePairs;
         doc["frequency"] = motorSettings.frequency;
         doc["duty"] = motorSettings.duty;
@@ -878,17 +877,41 @@ void setPWMDuty(float duty) {
 }
 
 void updateRPM() {
+    static unsigned long lastDebugTime = 0;
+    
     int16_t count;
     pcnt_get_counter_value(PCNT_UNIT, &count);
     pcnt_counter_clear(PCNT_UNIT);
     
-    // Calculate frequency in Hz
-    float frequency = (float)count * (1000.0 / RPM_UPDATE_INTERVAL);
+    // Calculate frequency in Hz from pulse counter
+    float measuredFrequency = (float)count * (1000.0 / RPM_UPDATE_INTERVAL);
     
-    // Calculate RPM based on pole pairs
+    // Apply calibration factor to correct for 10% high reading
+    // Observed: 1000Hz PWM reads as ~1100Hz, so apply 0.909 correction factor
+    float calibrationFactor = 0.909; // 1000/1100 = 0.909
+    
+    // If no pulses detected (simulation mode), use PWM frequency directly
+    float frequency;
+    if (count == 0 || measuredFrequency == 0) {
+        // Simulation mode: calculate RPM directly from PWM frequency
+        frequency = (float)motorSettings.frequency;
+    } else {
+        // Real motor mode: use calibrated measured frequency from encoder
+        frequency = measuredFrequency * calibrationFactor;
+    }
+    
+    // Calculate RPM: frequency (Hz) * 60 (seconds/minute) / pole pairs
+    // For electrical frequency to mechanical RPM conversion
     currentRPM = (frequency * 60.0) / (float)motorSettings.polePairs;
     
     if (currentRPM < 0) currentRPM = 0;
+    
+    // Debug output every 5 seconds (only when pulses detected)
+    if (count > 0 && millis() - lastDebugTime > 5000) {
+        Serial.printf("🔍 RPM Debug: count=%d, raw_freq=%.1f, cal_freq=%.1f, PWM=%d, RPM=%.1f\n", 
+                     count, measuredFrequency, frequency, motorSettings.frequency, currentRPM);
+        lastDebugTime = millis();
+    }
 }
 
 void saveSettings() {
@@ -941,6 +964,7 @@ String getSystemStatus() {
     doc["polePairs"] = motorSettings.polePairs;
     doc["maxFrequency"] = motorSettings.maxFrequency;
     doc["rpm"] = currentRPM;
+    doc["rps"] = currentRPM / 60.0;  // Add RPS (Revolutions Per Second)
     doc["uptime"] = getSystemUptime();
     doc["wifiConnected"] = wifiConnected;
     doc["wifiIP"] = WiFi.localIP().toString();

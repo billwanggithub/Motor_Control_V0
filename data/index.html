@@ -1012,7 +1012,7 @@
         }
         
         // Update max frequency limit
-        function updateMaxFrequencyLimit() {
+        async function updateMaxFrequencyLimit() {
             const maxFreq = parseInt(elements.maxFreqSelect.value);
             elements.freqSlider.max = maxFreq;
             elements.freqInput.max = maxFreq;
@@ -1022,6 +1022,29 @@
                 elements.freqSlider.value = maxFreq;
                 elements.freqInput.value = maxFreq;
                 updatePWM();
+            }
+            
+            // Send max frequency to backend
+            try {
+                const response = await fetch('/api/max-frequency', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                    },
+                    body: `maxFrequency=${maxFreq}`
+                });
+                
+                const data = await response.json();
+                
+                if (data.success === true) {
+                    console.log('Max frequency updated:', maxFreq);
+                } else {
+                    console.error('Failed to update max frequency:', data.message);
+                    showToast('Error updating max frequency: ' + data.message, 'error');
+                }
+            } catch (error) {
+                console.error('Error updating max frequency:', error);
+                showToast('Connection error while updating max frequency', 'error');
             }
         }
         

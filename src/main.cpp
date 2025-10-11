@@ -548,6 +548,25 @@ void setupWebServer() {
         }
     });
     
+    // API: Set Max Frequency
+    server.on("/api/max-frequency", HTTP_POST, []() {
+        server.sendHeader("Access-Control-Allow-Origin", "*");
+        server.sendHeader("Content-Type", "application/json");
+        
+        if (server.hasArg("maxFrequency")) {
+            uint32_t maxFreq = server.arg("maxFrequency").toInt();
+            if (maxFreq >= 1000 && maxFreq <= 500000) {
+                motorSettings.maxFrequency = maxFreq;
+                Serial.printf("📊 Max frequency set to: %d Hz\n", maxFreq);
+                server.send(200, "application/json", "{\"success\":true,\"message\":\"Max frequency updated\"}");
+            } else {
+                server.send(400, "application/json", "{\"success\":false,\"message\":\"Invalid max frequency range (1kHz-500kHz)\"}");
+            }
+        } else {
+            server.send(400, "application/json", "{\"success\":false,\"message\":\"Missing maxFrequency parameter\"}");
+        }
+    });
+    
     // API: Configure custom strings (GET)
     server.on("/api/config", HTTP_GET, []() {
         server.sendHeader("Access-Control-Allow-Origin", "*");
@@ -654,6 +673,13 @@ void setupWebServer() {
     server.on("/api/config", HTTP_OPTIONS, []() {
         server.sendHeader("Access-Control-Allow-Origin", "*");
         server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+        server.sendHeader("Access-Control-Allow-Headers", "Content-Type");
+        server.send(200);
+    });
+    
+    server.on("/api/max-frequency", HTTP_OPTIONS, []() {
+        server.sendHeader("Access-Control-Allow-Origin", "*");
+        server.sendHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
         server.sendHeader("Access-Control-Allow-Headers", "Content-Type");
         server.send(200);
     });

@@ -208,6 +208,54 @@
             border-bottom: 2px solid #e74c3c;
         }
         
+        .controls-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+            padding-bottom: 10px;
+            border-bottom: 2px solid #e74c3c;
+        }
+        
+        .controls-title-left {
+            font-size: 1.4em;
+            font-weight: 600;
+            color: #2c3e50;
+        }
+        
+        .frequency-control-compact {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        
+        .frequency-control-compact .control-label {
+            margin-bottom: 0;
+            font-size: 0.9em;
+            color: #555;
+            white-space: nowrap;
+        }
+        
+        .frequency-control-compact .number-input {
+            width: 80px;
+            padding: 6px 8px;
+            font-size: 0.9em;
+            margin-left: 0;
+        }
+        
+        @media (max-width: 768px) {
+            .controls-header {
+                flex-direction: column;
+                gap: 15px;
+                align-items: stretch;
+            }
+            
+            .frequency-control-compact {
+                justify-content: center;
+            }
+        }
+        
+        
         .control-group {
             margin-bottom: 20px;
         }
@@ -482,7 +530,13 @@
             
             <!-- PWM Duty Controls -->
             <div class="pwm-controls">
-                <div class="controls-title">⚙️ PWM Duty Control</div>
+                <div class="controls-header">
+                    <div class="controls-title-left">⚙️ PWM Control</div>
+                    <div class="frequency-control-compact">
+                        <label class="control-label">Frequency (Hz):</label>
+                        <input type="number" class="number-input" id="freqInput" min="10" max="500000" value="10000">
+                    </div>
+                </div>
                 
                 <div class="control-group">
                     <div class="input-group">
@@ -578,10 +632,8 @@
                         title: {
                             display: true,
                             text: 'RPM'
-                        },
-                        beginAtZero: true,
-                        min: 0,
-                        max: undefined // Will be set dynamically based on autoScaleEnabled
+                        }
+                        // beginAtZero and min/max will be set dynamically based on autoScaleEnabled
                     }
                 },
                 plugins: {
@@ -606,6 +658,9 @@
         function initChart() {
             const ctx = document.getElementById('rpmChart').getContext('2d');
             rpmChart = new Chart(ctx, chartConfig);
+            
+            // Set initial Y-axis configuration based on auto scale setting
+            updateYAxisScaling();
         }
         
         // Update connection status
@@ -635,8 +690,33 @@
         // Update Y-axis scaling based on auto scale setting
         function updateYAxisScaling() {
             if (autoScaleEnabled) {
-                rpmChart.options.scales.y.max = undefined; // Auto scale
+                if (rpmData.length > 0) {
+                    const minRpm = Math.min(...rpmData);
+                    const maxRpm = Math.max(...rpmData);
+                    
+                    // Only start from zero if the minimum value is close to zero or if zero is in the data
+                    if (minRpm <= maxRpm * 0.1 || rpmData.includes(0)) {
+                        // Data includes zero or values close to zero, start from 0
+                        rpmChart.options.scales.y.beginAtZero = true;
+                        rpmChart.options.scales.y.min = 0;
+                    } else {
+                        // No zero data, calculate optimal range
+                        rpmChart.options.scales.y.beginAtZero = false;
+                        const range = maxRpm - minRpm;
+                        const padding = range * 0.1; // Add 10% padding
+                        rpmChart.options.scales.y.min = Math.max(0, minRpm - padding);
+                    }
+                    rpmChart.options.scales.y.max = undefined; // Let Chart.js auto-calculate max
+                } else {
+                    // No data, use default settings
+                    rpmChart.options.scales.y.beginAtZero = true;
+                    rpmChart.options.scales.y.min = 0;
+                    rpmChart.options.scales.y.max = undefined;
+                }
             } else {
+                // Fixed scale mode - always start from zero
+                rpmChart.options.scales.y.beginAtZero = true;
+                rpmChart.options.scales.y.min = 0;
                 // Set fixed scale based on current max value or a reasonable default
                 const maxRpm = Math.max(...rpmData, 35000); // Use current max or 35000 as minimum
                 rpmChart.options.scales.y.max = Math.ceil(maxRpm / 5000) * 5000; // Round up to nearest 5000
@@ -743,6 +823,34 @@
             } catch (error) {
                 console.error('Error setting PWM duty:', error);
                 alert('Failed to set PWM duty: ' + error.message);
+            }
+        }
+        
+        // Set PWM frequency
+        async function setPWMFrequency(frequency) {
+            try {
+                const response = await fetch('/api/pwm', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                    },
+                    body: `frequency=${frequency}`
+                });
+                
+                if (!response.ok) throw new Error('Failed to set frequency');
+                
+                const result = await response.json();
+                console.log('PWM frequency set:', result.message);
+                
+                // Update UI
+                document.getElementById('freqInput').value = frequency;
+                
+                // Save to localStorage for cross-page synchronization
+                localStorage.setItem('currentFrequency', frequency.toString());
+                
+            } catch (error) {
+                console.error('Error setting PWM frequency:', error);
+                alert('Failed to set PWM frequency: ' + error.message);
             }
         }
         
@@ -863,6 +971,37 @@
                 }
             });
             
+            // Frequency control event listeners
+            const freqInput = document.getElementById('freqInput');
+            
+            freqInput.addEventListener('input', function() {
+                // Update display but don't send to ESP32 immediately
+                localStorage.setItem('currentFrequency', this.value);
+            });
+            
+            freqInput.addEventListener('change', function() {
+                const freq = parseFloat(this.value);
+                if (freq >= 10 && freq <= 500000) {
+                    setPWMFrequency(freq);
+                } else {
+                    alert('Frequency must be between 10 and 500000 Hz');
+                    // Reset to saved value
+                    const savedFreq = localStorage.getItem('currentFrequency');
+                    this.value = savedFreq || '10000';
+                }
+            });
+            
+            freqInput.addEventListener('keypress', function(e) {
+                if (e.key === 'Enter') {
+                    const freq = parseFloat(this.value);
+                    if (freq >= 10 && freq <= 500000) {
+                        setPWMFrequency(freq);
+                    } else {
+                        alert('Frequency must be between 10 and 500000 Hz');
+                    }
+                }
+            });
+            
             // Cross-page synchronization
             // Listen for duty changes from other pages
             window.addEventListener('storage', function(e) {
@@ -875,9 +1014,16 @@
                         document.getElementById('currentDuty').textContent = duty.toFixed(1);
                     }
                 }
+                if (e.key === 'currentFrequency' && e.newValue !== null) {
+                    const freq = parseFloat(e.newValue);
+                    if (!isNaN(freq)) {
+                        // Update frequency input without triggering API call
+                        document.getElementById('freqInput').value = freq;
+                    }
+                }
             });
             
-            // Load initial duty value from localStorage
+            // Load initial values from localStorage
             const savedDuty = localStorage.getItem('currentDuty');
             if (savedDuty !== null) {
                 const duty = parseFloat(savedDuty);
@@ -885,6 +1031,18 @@
                     document.getElementById('dutySlider').value = duty;
                     document.getElementById('dutyInput').value = duty;
                 }
+            }
+            
+            const savedFreq = localStorage.getItem('currentFrequency');
+            if (savedFreq !== null) {
+                const freq = parseFloat(savedFreq);
+                if (!isNaN(freq)) {
+                    document.getElementById('freqInput').value = freq;
+                }
+            } else {
+                // Set default frequency if none saved
+                localStorage.setItem('currentFrequency', '10000');
+                document.getElementById('freqInput').value = '10000';
             }
             
             // Start data fetching

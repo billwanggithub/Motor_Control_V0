@@ -493,16 +493,14 @@
             
             <!-- Real-time RPM Display -->
             <div class="rpm-realtime">
-                <div style="display: flex; align-items: center; justify-content: space-between; position: relative; z-index: 1;">
-                    <div style="display: flex; align-items: center; gap: 15px;">
+                <div style="position: relative; z-index: 1; text-align: center;">
+                    <div style="display: flex; align-items: center; justify-content: center; gap: 15px; margin-bottom: 15px;">
                         <div style="font-size: 1.5em; color: rgba(255, 255, 255, 0.9); font-weight: 500;">RPM</div>
-                        <div class="rpm-value-large" id="rpmValueLarge" style="font-size: 3.5em; margin: 0;">0.0</div>
+                        <div class="rpm-value-large" id="rpmValueLarge" style="font-size: 2.5em; margin: 0;">0.0</div>
                     </div>
-                    <div style="display: flex; align-items: center; gap: 20px; font-size: 1.2em; color: rgba(255, 255, 255, 0.9);">
-                        <div style="text-align: center;">
-                            <div style="font-weight: 500;">Frequency</div>
-                            <div id="inputFreqValue" style="font-size: 1.3em; font-weight: bold;">0.0</div>
-                        </div>
+                    <div style="display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 1.2em; color: rgba(255, 255, 255, 0.9);">
+                        <div style="font-weight: 500;">Input Frequency:</div>
+                        <div id="inputFreqValue" style="font-size: 1.3em; font-weight: bold;">0.0 Hz</div>
                     </div>
                 </div>
             </div>
@@ -520,7 +518,6 @@
                             <input type="checkbox" id="autoScaleCheckbox" checked style="width: 16px; height: 16px; accent-color: #333;">
                             <span style="color: #333; font-weight: 500;">Auto scale</span>
                         </label>
-                        <button class="btn btn-secondary btn-small" id="resetChartBtn" style="background: #e74c3c; color: white;">RESET</button>
                     </div>
                 </div>
                 <div class="chart-wrapper">
@@ -867,7 +864,6 @@
             const dutyDownBtn = document.getElementById('dutyDownBtn');
             const stopBtn = document.getElementById('stopBtn');
             const refreshBtn = document.getElementById('refreshBtn');
-            const resetChartBtn = document.getElementById('resetChartBtn');
             
             // Sync slider and input
             dutySlider.addEventListener('input', function() {
@@ -927,11 +923,6 @@
             // Refresh button
             refreshBtn.addEventListener('click', function() {
                 fetchRPMData();
-            });
-            
-            // Reset chart button
-            resetChartBtn.addEventListener('click', function() {
-                resetChart();
             });
             
             // Checkbox controls

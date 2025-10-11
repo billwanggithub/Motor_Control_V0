@@ -689,6 +689,38 @@ void setupWebServer() {
         server.send(200, "application/json", responseStr);
     });
     
+    // API: Real-time RPM stream (Server-Sent Events)
+    server.on("/api/rpm-stream", HTTP_GET, []() {
+        server.sendHeader("Access-Control-Allow-Origin", "*");
+        server.sendHeader("Content-Type", "text/event-stream");
+        server.sendHeader("Cache-Control", "no-cache");
+        server.sendHeader("Connection", "keep-alive");
+        
+        // Send initial data
+        String eventData = "data: {\"rpm\":" + String(currentRPM) + 
+                          ",\"duty\":" + String(motorSettings.duty) + 
+                          ",\"frequency\":" + String(motorSettings.frequency) + 
+                          ",\"timestamp\":" + String(millis()) + "}\n\n";
+        server.send(200, "text/event-stream", eventData);
+    });
+    
+    // API: Historical RPM data for charting (last N samples)
+    server.on("/api/rpm-history", HTTP_GET, []() {
+        server.sendHeader("Access-Control-Allow-Origin", "*");
+        server.sendHeader("Content-Type", "application/json");
+        
+        // For now, return current RPM (in real implementation, you'd store history)
+        JsonDocument doc;
+        doc["current_rpm"] = currentRPM;
+        doc["current_duty"] = motorSettings.duty;
+        doc["current_frequency"] = motorSettings.frequency;
+        doc["timestamp"] = millis();
+        
+        String response;
+        serializeJson(doc, response);
+        server.send(200, "application/json", response);
+    });
+    
     // Handle preflight CORS requests
     server.on("/api/pwm", HTTP_OPTIONS, []() {
         server.sendHeader("Access-Control-Allow-Origin", "*");

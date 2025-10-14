@@ -998,21 +998,10 @@ void updateRPM() {
         if (millis() - lastCaptureProcessTime > 1000) {
             currentRPM = 0.0;
             currentInputFrequency = 0.0;  // No real tachometer signal
-            
-            // Fallback to simulation mode using PWM frequency if no real signal
-            if (motorSettings.duty > 0) {
-                // Simulation mode: calculate theoretical RPM from PWM frequency
-                float simulatedFrequency = (float)motorSettings.frequency;
-                float simulatedRPM = (simulatedFrequency * 60.0) / (float)motorSettings.polePairs;
-                
-                // Use simulated RPM but mark it clearly in debug
-                currentRPM = simulatedRPM;
-                
-                if (millis() - lastDebugTime > 10000) {
-                    Serial.printf("📊 Simulation Mode: PWM=%d Hz, Simulated RPM=%.1f (no capture signal)\n", 
-                                 motorSettings.frequency, currentRPM);
-                    lastDebugTime = millis();
-                }
+
+            if (millis() - lastDebugTime > 10000) {
+                Serial.printf("⚠️  No tachometer signal detected - RPM set to 0\n");
+                lastDebugTime = millis();
             }
         }
     }

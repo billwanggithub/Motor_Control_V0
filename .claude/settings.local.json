@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Read(//d/Temp/**)",
+      "Bash(pio run:*)"
+    ],
+    "deny": [],
+    "ask": []
+  }
+}

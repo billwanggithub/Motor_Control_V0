@@ -72,6 +72,7 @@ The system operates through distinct states managed in `main.cpp`:
   - `"ssid:password"` - Provide WiFi credentials
   - `"START_WEB"` - Manually start web server
   - `"IP"` - Query IP address (solves BLE notification truncation)
+  - `"VER"` - Query firmware version (returns `VERSION:x.x.x`)
 - **State Machine**: Manages provisioning flow with callbacks to main application
 - **Persistent Operation**: BLE remains active after WiFi connection for future commands
 
@@ -221,6 +222,12 @@ BLE command parsing is in `BLEProvisioningCharacteristicCallbacks::onWrite()` in
 - Response: Set characteristic value and call `notify()`
 - Always provide feedback to user via characteristic value
 
+When adding new BLE commands:
+1. Add command handler in the `onWrite()` method's command parsing section
+2. Update the error message string to include the new command
+3. Set firmware version via `bleProvisioning.setFirmwareVersion()` if needed
+4. Test via BLE app (nRF Connect recommended) to verify response
+
 #### Debugging Tips
 1. **Serial Monitor**: Use 115200 baud. The code has extensive debug output with emoji markers:
    - 🔵 BLE events
@@ -266,6 +273,9 @@ BLE command parsing is in `BLEProvisioningCharacteristicCallbacks::onWrite()` in
 
 ### Important Constants
 ```cpp
+// Firmware version (main.cpp:12)
+#define FIRMWARE_VERSION "1.0.0"  // Edit this to update version
+
 // Default values (main.cpp)
 #define DEFAULT_FREQUENCY   10000  // 10 kHz
 #define DEFAULT_DUTY        0      // 0%
@@ -278,6 +288,15 @@ BLE command parsing is in `BLEProvisioningCharacteristicCallbacks::onWrite()` in
 #define PWM_RESOLUTION      LEDC_TIMER_10_BIT
 #define RPM_UPDATE_INTERVAL 100    // ms
 ```
+
+### Firmware Version Management
+The firmware version is stored in `main.cpp:12` as `FIRMWARE_VERSION` and is accessible via:
+- **BLE Command**: Send `VER` via BLE to receive `VERSION:x.x.x`
+- **Web API**: Included in `/api/status` response as `firmwareVersion`
+- **Web Dashboard**: Displayed in System Status panel
+- **Serial Output**: Printed during BLE initialization
+
+To update the version, edit the `FIRMWARE_VERSION` constant in `main.cpp`.
 
 ### Testing Considerations
 When making changes, verify:

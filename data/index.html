@@ -765,6 +765,10 @@
                     <div class="status-value" id="statusHeap">0 KB</div>
                     <div class="status-label" data-i18n="free-heap">Free Memory</div>
                 </div>
+                <div class="status-item">
+                    <div class="status-value" id="statusVersion">---</div>
+                    <div class="status-label" data-i18n="firmware-version">Firmware Version</div>
+                </div>
             </div>
         </div>
     </div>
@@ -855,7 +859,8 @@
             configSubtitle: document.getElementById('configSubtitle'),
             configBleDeviceName: document.getElementById('configBleDeviceName'),
             toast: document.getElementById('toast'),
-            languageSelect: document.getElementById('languageSelect')
+            languageSelect: document.getElementById('languageSelect'),
+            statusVersion: document.getElementById('statusVersion')
         };
         
         // Translation dictionaries
@@ -898,6 +903,7 @@
                 'pwm-duty': 'PWM Duty',
                 'system-uptime': 'System Uptime',
                 'free-heap': 'Free Heap',
+                'firmware-version': 'Firmware Version',
                 
                 // Configuration Panel
                 'configuration': 'Configuration',
@@ -959,6 +965,7 @@
                 'pwm-duty': 'PWM 占空比',
                 'system-uptime': '系统运行时间',
                 'free-heap': '可用内存',
+                'firmware-version': '固件版本',
                 
                 // Configuration Panel
                 'configuration': '配置',
@@ -1650,7 +1657,10 @@
                 // Update page title and subtitle
                 elements.pageTitle.textContent = data.title || 'ESP32 Motor Control';
                 elements.pageSubtitle.textContent = data.subtitle || 'PWM & RPM Monitor';
-                
+
+                // Update firmware version
+                elements.statusVersion.textContent = data.firmwareVersion || '---';
+
             } catch (error) {
                 console.error('Error fetching status:', error);
             }

@@ -275,6 +275,12 @@ void BLEProvisioningCharacteristicCallbacks::onWrite(BLECharacteristic* pCharact
                 pCharacteristic->notify();
                 Serial.println("❌ IP requested but WiFi not connected");
             }
+        } else if (value == "VER") {
+            // Handle firmware version request command
+            String response = "VERSION:" + pProvisioning->getFirmwareVersion();
+            pCharacteristic->setValue(std::string(response.c_str()));
+            pCharacteristic->notify();
+            Serial.printf("📡 Firmware version requested via BLE: %s\n", pProvisioning->getFirmwareVersion().c_str());
         } else {
             // Parse WiFi credentials format: "ssid:password"
             int colonIndex = value.indexOf(':');
@@ -301,8 +307,8 @@ void BLEProvisioningCharacteristicCallbacks::onWrite(BLECharacteristic* pCharact
                 pProvisioning->updateState(BLE_CREDENTIALS_RECEIVED);
                 
             } else {
-                Serial.printf("❌ Invalid format. Use 'ssid:password', 'START_WEB', or 'IP'\n");
-                String response = "ERROR:Use format 'ssid:password', 'START_WEB', or 'IP'";
+                Serial.printf("❌ Invalid format. Use 'ssid:password', 'START_WEB', 'IP', or 'VER'\n");
+                String response = "ERROR:Use format 'ssid:password', 'START_WEB', 'IP', or 'VER'";
                 pCharacteristic->setValue(std::string(response.c_str()));
                 pCharacteristic->notify();
             }

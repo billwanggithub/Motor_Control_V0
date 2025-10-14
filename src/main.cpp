@@ -8,8 +8,11 @@
 #include <SPIFFS.h>
 #include "ble_provisioning.h"
 
+// Firmware Version
+#define FIRMWARE_VERSION "1.0.0"  // Edit this to change firmware version
+
 // ⚠️ WiFi credentials - Replace with your actual values
-const char* WIFI_SSID = "billcat";        
+const char* WIFI_SSID = "billcat";
 const char* WIFI_PASSWORD = "0972156072"; 
 
 // Pin definitions
@@ -232,11 +235,15 @@ void setupBLEProvisioning() {
     bleProvisioning.setOnCredentialsReceived(onBLECredentialsReceived);
     bleProvisioning.setOnProvisioningComplete(onBLEProvisioningComplete);
     bleProvisioning.setOnWebServerStart(onBLEWebServerStart);  // New callback
-    
+
+    // Set firmware version for BLE VER command
+    bleProvisioning.setFirmwareVersion(FIRMWARE_VERSION);
+
     // Start BLE provisioning with custom device name
     if (bleProvisioning.begin(motorSettings.bleDeviceName)) {
         currentSystemState = SYSTEM_BLE_PROVISIONING;
         Serial.println("✅ BLE Provisioning started successfully");
+        Serial.printf("📱 Firmware Version: %s\n", FIRMWARE_VERSION);
     } else {
         Serial.println("❌ BLE Provisioning failed to start");
         // Could fallback to direct WiFi here if needed
@@ -1051,7 +1058,7 @@ String getSystemUptime() {
 
 String getSystemStatus() {
     JsonDocument doc;
-    
+
     doc["frequency"] = motorSettings.frequency;
     doc["duty"] = motorSettings.duty;
     doc["polePairs"] = motorSettings.polePairs;
@@ -1066,7 +1073,8 @@ String getSystemStatus() {
     doc["title"] = motorSettings.title;
     doc["subtitle"] = motorSettings.subtitle;
     doc["bleDeviceName"] = motorSettings.bleDeviceName;
-    
+    doc["firmwareVersion"] = FIRMWARE_VERSION;  // Add firmware version
+
     String output;
     serializeJson(doc, output);
     return output;

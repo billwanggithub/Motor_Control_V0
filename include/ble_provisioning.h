@@ -55,6 +55,10 @@ public:
     void setOnProvisioningComplete(std::function<void()> callback) { onProvisioningComplete = callback; }
     void setOnWebServerStart(std::function<void()> callback) { onWebServerStart = callback; }  // New callback
 
+    // Firmware version support
+    void setFirmwareVersion(const String& version) { firmwareVersion = version; }
+    String getFirmwareVersion() { return firmwareVersion; }
+
 private:
     BLEServer* pServer;
     BLEService* pService;
@@ -65,6 +69,7 @@ private:
     String wifiPassword;
     String statusMessage;
     String deviceName;
+    String firmwareVersion;
     
     bool deviceConnected;
     bool oldDeviceConnected;

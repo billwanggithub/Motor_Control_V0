@@ -125,6 +125,19 @@ The system operates through distinct states managed in `main.cpp`:
 - **Response Format**: `{success: true/false, message: "..."}`
 - **CORS**: All endpoints include Access-Control-Allow-Origin headers
 
+#### 6. RGB LED Status Indicator (`main.cpp` - LED control functions)
+- **Hardware**: WS2812 RGB LED on GPIO 48 (built-in on ESP32-S3-DevKitC-1)
+- **Functions**:
+  - `setStatusLED(r, g, b)` - Set solid color
+  - `setStatusLEDOff()` - Turn off LED
+  - `setStatusLEDBlink(r, g, b)` - Set blinking color
+  - `updateLEDBlink(interval)` - Update blink state in loop()
+- **Status Indication**:
+  - **Blue slow blink (1 Hz)**: BLE provisioning mode, waiting for credentials
+  - **Yellow fast blink (200ms)**: WiFi connecting
+  - **Green solid**: WiFi connected and system running
+  - **Red blink (500ms)**: WiFi disconnected during operation
+
 ### File Organization
 
 ```
@@ -287,7 +300,7 @@ When adding new BLE commands:
 
 ### Important Constants
 ```cpp
-// Firmware version (main.cpp:15)
+// Firmware version (main.cpp:16)
 #define FIRMWARE_VERSION "1.0.0"  // Edit this to update version
 
 // Default values (main.cpp)
@@ -337,7 +350,7 @@ When adding new BLE commands:
 **Verification**: Run the firmware and check serial output for hardware info display showing Flash and PSRAM sizes.
 
 ### Firmware Version Management
-The firmware version is stored in `main.cpp:12` as `FIRMWARE_VERSION` and is accessible via:
+The firmware version is stored in `main.cpp:16` as `FIRMWARE_VERSION` and is accessible via:
 - **BLE Command**: Send `VER` via BLE to receive `VERSION:x.x.x`
 - **Web API**: Included in `/api/status` response as `firmwareVersion`
 - **Web Dashboard**: Displayed in System Status panel

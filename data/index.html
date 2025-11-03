@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ESP32 Motor Control Dashboard</title>
-    <!-- 版本標記: v2.0 - 2025-11-04 - Cache Fix Applied -->
+    <!-- 版本標記: v2.1 - 2025-11-04 - Added adjustable RPM chart update rate (20ms-200ms) -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <style>
         * {
@@ -638,8 +638,18 @@
                     </button>
                 </div>
             </div>
-            <div style="display: flex; justify-content: flex-end; align-items: center; margin-bottom: 20px; margin-top: 8px;">
-                <label style="display: flex; align-items: center; gap: 5px; font-size: 14px; cursor: pointer;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; margin-top: 8px;">
+                <label style="display: flex; align-items: center; gap: 5px; font-size: 14px;">
+                    <span style="color: #333; font-weight: 500;">Update Rate</span>
+                    <select id="rpmUpdateFrequencySelect" style="padding: 4px 8px; font-size: 13px; border-radius: 5px; border: 1px solid #ccc; background: white; cursor: pointer;">
+                        <option value="20">50 Hz (20ms)</option>
+                        <option value="33">30 Hz (33ms)</option>
+                        <option value="50">20 Hz (50ms)</option>
+                        <option value="100" selected>10 Hz (100ms)</option>
+                        <option value="200">5 Hz (200ms)</option>
+                    </select>
+                </label>
+                <label style="display: flex; align-items: center; gap: 5px; font-size: 14px;">
                     <span style="color: #333; font-weight: 500;">Max Points</span>
                     <input type="number" id="rpmMaxPointsInput" min="10" max="1000" value="100" step="10" style="width: 70px; padding: 4px 6px; font-size: 13px; border-radius: 5px; border: 1px solid #ccc;">
                 </label>
@@ -826,6 +836,7 @@
         let rpmRefreshEnabled = false;
         let rpmAutoScaleEnabled = true;
         let maxRpmDataPoints = 100;
+        let rpmUpdateFrequency = 100; // Default: 100ms (10 Hz)
         
         // DOM elements
         const elements = {
@@ -1053,6 +1064,16 @@
             // Load display mode preference (RPM/Real Input Frequency)
             displayMode = localStorage.getItem('displayMode') || 'rpm';
             elements.rpmLabel.textContent = displayMode === 'rpm' ? 'RPM' : 'INPUT HZ';
+
+            // Load RPM update frequency preference
+            const savedFrequency = localStorage.getItem('rpmUpdateFrequency');
+            if (savedFrequency !== null) {
+                rpmUpdateFrequency = parseInt(savedFrequency);
+                const frequencySelect = document.getElementById('rpmUpdateFrequencySelect');
+                if (frequencySelect) {
+                    frequencySelect.value = savedFrequency;
+                }
+            }
             
             // Load language preference
             fetch('/api/config')
@@ -1261,6 +1282,30 @@
             rpmResetBtn.addEventListener('click', function() {
                 resetRpmData();
             });
+
+            // RPM update frequency selector
+            const rpmUpdateFrequencySelect = document.getElementById('rpmUpdateFrequencySelect');
+            rpmUpdateFrequencySelect.addEventListener('change', function() {
+                const newFrequency = parseInt(this.value);
+                rpmUpdateFrequency = newFrequency;
+
+                // Save to localStorage
+                localStorage.setItem('rpmUpdateFrequency', newFrequency.toString());
+
+                // If currently fetching data, restart with new frequency
+                if (rpmChartUpdateInterval) {
+                    stopRpmDataFetching();
+                    // Small delay to ensure clean restart
+                    setTimeout(() => {
+                        rpmRefreshEnabled = true;
+                        startRpmDataFetching(false); // Don't clear data, just change frequency
+                    }, 50);
+                }
+
+                // Show toast with frequency info
+                const hz = (1000 / newFrequency).toFixed(1);
+                showToast(`Update rate changed to ${hz} Hz (${newFrequency}ms)`, 'success');
+            });
         }
         
         // Debounced update function
@@ -1405,7 +1450,7 @@
             }
 
             fetchRpmData(); // Initial fetch
-            rpmChartUpdateInterval = setInterval(fetchRpmData, 100); // Update every 100ms
+            rpmChartUpdateInterval = setInterval(fetchRpmData, rpmUpdateFrequency); // Use variable update frequency
         }
 
         function stopRpmDataFetching() {
@@ -1889,7 +1934,7 @@
         }
         
         // Initialize when page loads
-        console.log('[DEBUG] JavaScript v2.0 loaded - Cache Fix Applied');
+        console.log('[DEBUG] JavaScript v2.1 loaded - Adjustable RPM chart update rate');
         document.addEventListener('DOMContentLoaded', () => {
             console.log('[DEBUG] DOMContentLoaded event fired');
             init();

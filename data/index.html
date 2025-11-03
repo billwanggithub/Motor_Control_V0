@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ESP32 Motor Control Dashboard</title>
+    <!-- 版本標記: v2.0 - 2025-11-04 - Cache Fix Applied -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <style>
         * {
@@ -811,16 +812,17 @@
     <script>
         // Global variables
         let updateInterval;
+        let rpmDisplayUpdateInterval; // Separate interval for RPM display updates
         let debounceTimer;
         let syncTimer; // Timer for cross-page synchronization
         let displayMode = 'rpm'; // 'rpm' or 'freq' (real input frequency)
-        
+
         // RPM Monitor variables
         let rpmChart = null;
         let rpmData = [];
         let timeLabels = [];
         let rpmStartTime = null;
-        let rpmUpdateInterval = null;
+        let rpmChartUpdateInterval = null; // Interval for RPM chart data fetching
         let rpmRefreshEnabled = false;
         let rpmAutoScaleEnabled = true;
         let maxRpmDataPoints = 100;
@@ -1386,8 +1388,8 @@
         }
         
         function startRpmDataFetching(clearData = false) {
-            if (rpmUpdateInterval) return;
-            
+            if (rpmChartUpdateInterval) return;
+
             // Clear previous data only when explicitly requested (new monitoring session)
             if (clearData) {
                 rpmData.length = 0;
@@ -1401,15 +1403,15 @@
                 const lastTimeLabel = parseFloat(timeLabels[timeLabels.length - 1]);
                 rpmStartTime = Date.now() - (lastTimeLabel * 1000);
             }
-            
+
             fetchRpmData(); // Initial fetch
-            rpmUpdateInterval = setInterval(fetchRpmData, 100); // Update every 100ms
+            rpmChartUpdateInterval = setInterval(fetchRpmData, 100); // Update every 100ms
         }
-        
+
         function stopRpmDataFetching() {
-            if (rpmUpdateInterval) {
-                clearInterval(rpmUpdateInterval);
-                rpmUpdateInterval = null;
+            if (rpmChartUpdateInterval) {
+                clearInterval(rpmChartUpdateInterval);
+                rpmChartUpdateInterval = null;
             }
             // Ensure the flag is properly set to false
             rpmRefreshEnabled = false;
@@ -1420,9 +1422,11 @@
             if (!rpmRefreshEnabled) {
                 return;
             }
-            
+
             try {
-                const response = await fetch('/api/rpm');
+                const response = await fetch('/api/rpm?t=' + Date.now(), {
+                    cache: 'no-cache'
+                });
                 if (!response.ok) throw new Error('Network response was not ok');
                 
                 const data = await response.json();
@@ -1603,12 +1607,14 @@
             }
         }
         
-        // Update RPM and status display
-        async function updateStatusDisplay() {
+        // Update only RPM display (called frequently)
+        async function updateRPMDisplay() {
             try {
-                const response = await fetch('/api/status');
+                const response = await fetch('/api/rpm?t=' + Date.now(), {
+                    cache: 'no-cache'
+                });
                 const data = await response.json();
-                
+
                 // Update RPM/Real Input Frequency display based on current mode
                 if (displayMode === 'rpm') {
                     elements.rpmValue.textContent = data.rpm.toFixed(1);
@@ -1616,7 +1622,32 @@
                     const realInputFreq = data.realInputFrequency || 0; // Use real input frequency from API
                     elements.rpmValue.textContent = realInputFreq.toFixed(2);
                 }
-                
+            } catch (error) {
+                console.error('Error fetching RPM:', error);
+            }
+        }
+
+        // Update RPM and status display
+        async function updateStatusDisplay() {
+            try {
+                // 添加時間戳來強制破壞快取
+                const response = await fetch('/api/status?t=' + Date.now(), {
+                    cache: 'no-cache',
+                    headers: {
+                        'Cache-Control': 'no-cache',
+                        'Pragma': 'no-cache'
+                    }
+                });
+                const data = await response.json();
+
+                // Update RPM/Real Input Frequency display based on current mode
+                if (displayMode === 'rpm') {
+                    elements.rpmValue.textContent = data.rpm.toFixed(1);
+                } else {
+                    const realInputFreq = data.realInputFrequency || 0; // Use real input frequency from API
+                    elements.rpmValue.textContent = realInputFreq.toFixed(2);
+                }
+
                 // Update status panel
                 elements.statusFreq.textContent = `${data.frequency} Hz`;
                 elements.statusDuty.textContent = `${data.duty.toFixed(1)}%`;
@@ -1846,17 +1877,34 @@
         
         // Start the update loop
         function startUpdateLoop() {
+            // Initial updates
             updateStatusDisplay();
-            updateInterval = setInterval(updateStatusDisplay, 1000);
+            updateRPMDisplay();
+
+            // Status updates every 2 seconds (reduced from 1s to avoid ESP32 overload)
+            updateInterval = setInterval(updateStatusDisplay, 2000);
+
+            // RPM display updates every 1000ms (reduced from 200ms to avoid ESP32 overload)
+            rpmDisplayUpdateInterval = setInterval(updateRPMDisplay, 1000);
         }
         
         // Initialize when page loads
-        document.addEventListener('DOMContentLoaded', init);
+        console.log('[DEBUG] JavaScript v2.0 loaded - Cache Fix Applied');
+        document.addEventListener('DOMContentLoaded', () => {
+            console.log('[DEBUG] DOMContentLoaded event fired');
+            init();
+        });
         
         // Cleanup on page unload
         window.addEventListener('beforeunload', () => {
             if (updateInterval) {
                 clearInterval(updateInterval);
+            }
+            if (rpmDisplayUpdateInterval) {
+                clearInterval(rpmDisplayUpdateInterval);
+            }
+            if (rpmChartUpdateInterval) {
+                clearInterval(rpmChartUpdateInterval);
             }
         });
     </script>

@@ -10,10 +10,10 @@
 #include <driver/ledc.h>
 #include <SPIFFS.h>
 
-// Pin definitions
-#define PWM_OUTPUT_PIN      12    // PWM output to motor driver
-#define RPM_INPUT_PIN       13    // Tachometer input from motor
-#define STATUS_LED_PIN      2     // Built-in LED for status
+// Pin definitions for ESP32-S3-DevKitC-1
+#define PWM_OUTPUT_PIN      10    // PWM output to motor driver
+#define RPM_INPUT_PIN       11    // Tachometer input from motor
+#define STATUS_LED_PIN      48    // Built-in RGB LED (WS2812) on ESP32-S3-DevKitC-1
 
 // PWM Configuration
 #define PWM_CHANNEL         LEDC_CHANNEL_0

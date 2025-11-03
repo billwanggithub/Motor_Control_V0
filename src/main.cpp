@@ -3,10 +3,14 @@
 #include <WebServer.h>
 #include <ArduinoJson.h>
 #include <Preferences.h>
-#include <driver/mcpwm.h>
 #include <driver/ledc.h>
+#include <driver/mcpwm.h>
 #include <SPIFFS.h>
+#include <Adafruit_NeoPixel.h>
 #include "ble_provisioning.h"
+
+// ESP32-S3: 使用 MCPWM Capture API 進行 RPM 測量
+// 提供硬體計時，精確度更高且不受 CPU 負載影響
 
 // Firmware Version
 #define FIRMWARE_VERSION "1.0.0"  // Edit this to change firmware version
@@ -15,10 +19,10 @@
 const char* WIFI_SSID = "billcat";
 const char* WIFI_PASSWORD = "0972156072"; 
 
-// Pin definitions
-#define PWM_OUTPUT_PIN      12    // PWM output to motor driver
-#define RPM_INPUT_PIN       13    // Tachometer input from motor
-#define STATUS_LED_PIN      2     // Built-in LED for status
+// Pin definitions for ESP32-S3-DevKitC-1
+#define PWM_OUTPUT_PIN      10    // PWM output to motor driver
+#define RPM_INPUT_PIN       11    // Tachometer input from motor
+#define STATUS_LED_PIN      48    // Built-in RGB LED (WS2812) on ESP32-S3-DevKitC-1
 
 // PWM Configuration
 #define PWM_CHANNEL         LEDC_CHANNEL_0
@@ -27,10 +31,11 @@ const char* WIFI_PASSWORD = "0972156072";
 #define PWM_RESOLUTION      LEDC_TIMER_10_BIT
 #define PWM_MAX_DUTY        1023  // 2^10 - 1
 
-// RPM Measurement Configuration using Timer Capture
-#define MCPWM_UNIT_RPM      MCPWM_UNIT_0
-#define MCPWM_TIMER_RPM     MCPWM_TIMER_0
+// RPM Measurement Configuration using MCPWM Capture
 #define RPM_UPDATE_INTERVAL 100   // milliseconds
+#define MCPWM_UNIT          MCPWM_UNIT_0
+#define MCPWM_CAP_CHANNEL   MCPWM_SELECT_CAP0
+#define MCPWM_CAP_TIMER_CLK 80000000  // APB clock, typically 80MHz for ESP32-S3
 
 // Default Settings
 #define DEFAULT_FREQUENCY   10000 // Hz
@@ -71,6 +76,12 @@ void onBLECredentialsReceived(String ssid, String password);
 void onBLEProvisioningComplete();
 void onBLEWebServerStart();  // New callback
 
+// RGB LED 控制函式
+void setStatusLED(uint8_t r, uint8_t g, uint8_t b);
+void setStatusLEDOff();
+void setStatusLEDBlink(uint8_t r, uint8_t g, uint8_t b);
+void updateLEDBlink(unsigned long interval);
+
 // System States
 enum SystemState {
     SYSTEM_BLE_PROVISIONING,
@@ -83,16 +94,21 @@ enum SystemState {
 MotorSettings motorSettings;
 WebServer server(80);
 Preferences preferences;
-volatile uint32_t lastCaptureTime = 0;
-volatile uint32_t currentCaptureTime = 0;
+
+// MCPWM Capture 相關變數
+volatile uint32_t lastCaptureValue = 0;
 volatile uint32_t capturePeriod = 0;
 volatile bool newCaptureAvailable = false;
+
 float currentRPM = 0.0;
 float currentInputFrequency = 0.0;  // Real tachometer input frequency in Hz
 uint32_t systemStartTime = 0;
 bool wifiConnected = false;
 bool webServerStarted = false;
 SystemState currentSystemState = SYSTEM_BLE_PROVISIONING;
+
+// RGB LED (WS2812) on GPIO 48
+Adafruit_NeoPixel statusLED(1, STATUS_LED_PIN, NEO_GRB + NEO_KHZ800);
 
 // Timers
 unsigned long lastRPMUpdate = 0;
@@ -101,10 +117,37 @@ unsigned long lastDebugPrint = 0;
 
 void setup() {
     Serial.begin(115200);
-    delay(1000);
-    Serial.println("=== ESP32 Motor PWM Control and RPM Monitor ===");
-    Serial.println("� BLE Provisioning Mode");
-    
+
+    // Wait for USB CDC to connect (important for USB-CDC mode)
+    while(!Serial && millis() < 5000) {
+        delay(10);
+    }
+    delay(100);  // Additional delay to ensure connection is stable
+
+    Serial.println("\n\n=== ESP32-S3 Motor PWM Control and RPM Monitor ===");
+    Serial.println("🔵 BLE Provisioning Mode");
+
+    // 顯示硬體資訊
+    Serial.println("\n📊 硬體資訊：");
+    Serial.printf("   晶片型號：%s\n", ESP.getChipModel());
+    Serial.printf("   CPU 頻率：%d MHz\n", ESP.getCpuFreqMHz());
+    Serial.printf("   Flash 大小：%d MB\n", ESP.getFlashChipSize() / (1024 * 1024));
+
+#ifdef BOARD_HAS_PSRAM
+    if (psramFound()) {
+        Serial.printf("   ✅ PSRAM：%d MB（可用：%d KB）\n",
+                     ESP.getPsramSize() / (1024 * 1024),
+                     ESP.getFreePsram() / 1024);
+    } else {
+        Serial.println("   ⚠️  PSRAM：未檢測到");
+    }
+#else
+    Serial.println("   PSRAM：未啟用");
+#endif
+
+    Serial.printf("   可用 Heap：%d KB\n", ESP.getFreeHeap() / 1024);
+    Serial.println();
+
     systemStartTime = millis();
     
     // Initialize SPIFFS
@@ -116,9 +159,11 @@ void setup() {
     Serial.println("✅ SPIFFS mounted successfully");
     
     // Initialize hardware
-    pinMode(STATUS_LED_PIN, OUTPUT);
-    digitalWrite(STATUS_LED_PIN, LOW);
-    Serial.println("✅ Hardware pins initialized");
+    // 初始化 RGB LED (WS2812)
+    statusLED.begin();
+    statusLED.setBrightness(50);  // 設定亮度為 50/255
+    setStatusLEDOff();  // 初始化時關閉 LED
+    Serial.println("✅ Hardware pins initialized (RGB LED ready)");
     
     // Setup components
     Serial.println("Setting up preferences...");
@@ -171,20 +216,16 @@ void loop() {
         case SYSTEM_BLE_PROVISIONING:
             // Process BLE provisioning
             bleProvisioning.loop();
-            
-            // Update status LED - slow blink for BLE mode
-            if (currentTime - lastStatusUpdate >= 1000) {
-                digitalWrite(STATUS_LED_PIN, !digitalRead(STATUS_LED_PIN));
-                lastStatusUpdate = currentTime;
-            }
+
+            // Update status LED - slow blink (blue) for BLE mode
+            setStatusLEDBlink(0, 0, 255);  // 藍色
+            updateLEDBlink(1000);  // 1秒閃爍間隔
             break;
-            
+
         case SYSTEM_WIFI_CONNECTING:
-            // WiFi connection in progress - fast blink
-            if (currentTime - lastStatusUpdate >= 200) {
-                digitalWrite(STATUS_LED_PIN, !digitalRead(STATUS_LED_PIN));
-                lastStatusUpdate = currentTime;
-            }
+            // WiFi connection in progress - fast blink (yellow)
+            setStatusLEDBlink(255, 255, 0);  // 黃色
+            updateLEDBlink(200);  // 0.2秒閃爍間隔
             break;
             
         case SYSTEM_WIFI_CONNECTED:
@@ -215,13 +256,17 @@ void loop() {
                 lastRPMUpdate = currentTime;
             }
             
-            // Update status LED - solid on when connected and running
+            // Update status LED - solid green when connected and running
+            if (wifiConnected) {
+                setStatusLED(0, 255, 0);  // 綠色恆亮（已連接並運行）
+            } else {
+                // WiFi 斷開時閃爍紅色
+                setStatusLEDBlink(255, 0, 0);  // 紅色
+                updateLEDBlink(500);  // 0.5秒閃爍間隔
+            }
+
+            // 更新狀態計時器
             if (currentTime - lastStatusUpdate >= 500) {
-                if (wifiConnected) {
-                    digitalWrite(STATUS_LED_PIN, HIGH); // Solid on when connected
-                } else {
-                    digitalWrite(STATUS_LED_PIN, !digitalRead(STATUS_LED_PIN)); // Blink if disconnected
-                }
                 lastStatusUpdate = currentTime;
             }
             break;
@@ -329,6 +374,48 @@ void onBLEProvisioningComplete() {
     Serial.printf("📱 BLE device still accessible: GMT_Motor_BLE\n");
 }
 
+// ==================== RGB LED 控制函式 (ESP32-S3 WS2812) ====================
+
+// 設定 RGB LED 顏色
+void setStatusLED(uint8_t r, uint8_t g, uint8_t b) {
+    statusLED.setPixelColor(0, statusLED.Color(r, g, b));
+    statusLED.show();
+}
+
+// 關閉 RGB LED
+void setStatusLEDOff() {
+    statusLED.setPixelColor(0, statusLED.Color(0, 0, 0));
+    statusLED.show();
+}
+
+// LED 閃爍控制變數
+static unsigned long lastLEDToggle = 0;
+static bool ledState = false;
+static uint8_t blinkR = 0, blinkG = 0, blinkB = 0;
+
+// 設定 LED 閃爍（需在 loop() 中調用 updateLEDBlink()）
+void setStatusLEDBlink(uint8_t r, uint8_t g, uint8_t b) {
+    blinkR = r;
+    blinkG = g;
+    blinkB = b;
+}
+
+// 更新 LED 閃爍狀態（在 loop() 中調用）
+void updateLEDBlink(unsigned long interval) {
+    unsigned long currentMillis = millis();
+    if (currentMillis - lastLEDToggle >= interval) {
+        lastLEDToggle = currentMillis;
+        ledState = !ledState;
+        if (ledState) {
+            setStatusLED(blinkR, blinkG, blinkB);
+        } else {
+            setStatusLEDOff();
+        }
+    }
+}
+
+// ==================== 硬體初始化函式 ====================
+
 void setupPreferences() {
     preferences.begin("motor_ctrl", false);
     Serial.println("✅ Preferences initialized");
@@ -364,54 +451,54 @@ void setupPWM() {
                   motorSettings.frequency, motorSettings.duty);
 }
 
-// Timer capture interrupt handler for RPM measurement
-static bool IRAM_ATTR capture_isr_handler(mcpwm_unit_t mcpwm, mcpwm_capture_signal_t cap_sig, const cap_event_data_t *edata, void *user_data) {
-    if (cap_sig == MCPWM_SELECT_CAP0) {
-        uint32_t currentTime = edata->cap_value;
-        
-        if (lastCaptureTime != 0) {
-            // Calculate period between captures (in timer ticks)
-            if (currentTime > lastCaptureTime) {
-                capturePeriod = currentTime - lastCaptureTime;
-            } else {
-                // Handle timer overflow (80MHz timer)
-                capturePeriod = (0xFFFFFFFF - lastCaptureTime) + currentTime + 1;
-            }
-            currentCaptureTime = currentTime;
-            newCaptureAvailable = true;
+// MCPWM Capture 回調函數（在中斷上下文中執行）
+static bool IRAM_ATTR mcpwm_capture_callback(mcpwm_unit_t mcpwm,
+                                              mcpwm_capture_channel_id_t cap_channel,
+                                              const cap_event_data_t *edata,
+                                              void *user_data) {
+    static uint32_t lastCaptureTime = 0;
+    uint32_t currentCaptureTime = edata->cap_value;
+
+    if (lastCaptureTime != 0) {
+        // 計算捕獲之間的週期（以 capture timer ticks 為單位）
+        if (currentCaptureTime > lastCaptureTime) {
+            capturePeriod = currentCaptureTime - lastCaptureTime;
+        } else {
+            // 處理計時器溢位
+            capturePeriod = (UINT32_MAX - lastCaptureTime) + currentCaptureTime + 1;
         }
-        lastCaptureTime = currentTime;
+        newCaptureAvailable = true;
     }
-    return false; // Don't yield from ISR
+    lastCaptureTime = currentCaptureTime;
+
+    return false;  // 不需要喚醒高優先級任務
 }
 
 void setupRPMCounter() {
-    // Initialize MCPWM module for timer capture
-    mcpwm_config_t mcpwm_config = {
-        .frequency = 1000,    // Dummy frequency, we only use capture
-        .cmpr_a = 0,
-        .cmpr_b = 0,
-        .duty_mode = MCPWM_DUTY_MODE_0,
-        .counter_mode = MCPWM_UP_COUNTER
-    };
-    
-    // Initialize MCPWM with dummy configuration (we only use capture)
-    mcpwm_init(MCPWM_UNIT_RPM, MCPWM_TIMER_RPM, &mcpwm_config);
-    
-    // Configure GPIO for capture (CAP0 signal)
-    mcpwm_gpio_init(MCPWM_UNIT_RPM, MCPWM_CAP_0, RPM_INPUT_PIN);
-    
-    // Configure capture with rising edge trigger
+    Serial.println("初始化 MCPWM Capture 用於 RPM 測量（ESP32-S3）...");
+
+    // 配置 GPIO 為 MCPWM CAP0 功能
+    mcpwm_gpio_init(MCPWM_UNIT, MCPWM_CAP_0, RPM_INPUT_PIN);
+
+    Serial.printf("✅ MCPWM GPIO 配置完成（GPIO %d -> CAP0）\n", RPM_INPUT_PIN);
+
+    // 設置 capture 配置
     mcpwm_capture_config_t cap_conf = {
-        .cap_edge = MCPWM_POS_EDGE,  // Capture on rising edge
-        .cap_prescale = 1,           // No prescaling for maximum precision
-        .capture_cb = capture_isr_handler,
+        .cap_edge = MCPWM_POS_EDGE,    // 捕獲上升沿
+        .cap_prescale = 1,              // 不分頻，使用完整的 80MHz APB 時鐘
+        .capture_cb = mcpwm_capture_callback,  // 設置回調函數
         .user_data = NULL
     };
-    
-    mcpwm_capture_enable_channel(MCPWM_UNIT_RPM, MCPWM_SELECT_CAP0, &cap_conf);
-    
-    Serial.println("✅ RPM timer capture initialized");
+
+    // 啟動 capture channel
+    esp_err_t ret = mcpwm_capture_enable_channel(MCPWM_UNIT, MCPWM_CAP_CHANNEL, &cap_conf);
+    if (ret != ESP_OK) {
+        Serial.printf("❌ 啟動 MCPWM capture 失敗: %s\n", esp_err_to_name(ret));
+        return;
+    }
+
+    Serial.printf("✅ MCPWM Capture 已初始化（GPIO %d，上升沿觸發，%d MHz 計時器）\n",
+                  RPM_INPUT_PIN, MCPWM_CAP_TIMER_CLK / 1000000);
 }
 
 void setupWebServer() {
@@ -432,7 +519,10 @@ void setupWebServer() {
         if (file && file.size() > 0) {
             Serial.printf("✅ Serving index.html (%d bytes)\n", file.size());
             server.sendHeader("Content-Type", "text/html");
-            server.sendHeader("Cache-Control", "no-cache");
+            // 強制禁用快取
+            server.sendHeader("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+            server.sendHeader("Pragma", "no-cache");
+            server.sendHeader("Expires", "0");
             server.streamFile(file, "text/html");
             file.close();
             return;
@@ -464,6 +554,7 @@ void setupWebServer() {
     
     // API: System Status
     server.on("/api/status", HTTP_GET, []() {
+        Serial.println("📊 API request: /api/status");
         server.sendHeader("Access-Control-Allow-Origin", "*");
         server.sendHeader("Content-Type", "application/json");
         String status = getSystemStatus();
@@ -516,9 +607,10 @@ void setupWebServer() {
     
     // API: Get RPM
     server.on("/api/rpm", HTTP_GET, []() {
+        Serial.println("📊 API request: /api/rpm");
         server.sendHeader("Access-Control-Allow-Origin", "*");
         server.sendHeader("Content-Type", "application/json");
-        
+
         JsonDocument doc;
         doc["rpm"] = currentRPM;
         doc["realInputFrequency"] = currentInputFrequency;  // Real tachometer input frequency in Hz
@@ -956,45 +1048,45 @@ void updateRPM() {
     static unsigned long lastDebugTime = 0;
     static unsigned long lastCaptureProcessTime = 0;
     static float lastValidRPM = 0.0;
-    
+
     // Check if we have new capture data
     if (newCaptureAvailable) {
         newCaptureAvailable = false;
-        
-        // Convert timer ticks to frequency
-        // ESP32 MCPWM timer runs at 80MHz (80,000,000 ticks per second)
-        const uint32_t TIMER_FREQ = 80000000; // 80MHz
-        
+
+        // MCPWM Capture Timer 頻率 (APB clock, typically 80 MHz for ESP32-S3)
+        const uint32_t TIMER_FREQ = MCPWM_CAP_TIMER_CLK;  // 80 MHz
+
         if (capturePeriod > 0) {
-            // Calculate frequency from period: frequency = timer_freq / period_ticks
+            // 從週期計算頻率: frequency = timer_freq / period_ticks
             float measuredFrequency = (float)TIMER_FREQ / (float)capturePeriod;
-            
+
             // Apply calibration factor to correct for any timing offsets
             // This can be adjusted based on testing with known frequencies
             float calibrationFactor = 1.0; // Start with no calibration, adjust if needed
             float calibratedFrequency = measuredFrequency * calibrationFactor;
-            
+
             // Store the real input frequency from tachometer
             currentInputFrequency = calibratedFrequency;
-            
+
             // Calculate RPM: frequency (Hz) * 60 (seconds/minute) / pole pairs
             // For electrical frequency to mechanical RPM conversion
             currentRPM = (calibratedFrequency * 60.0) / (float)motorSettings.polePairs;
-            
+
             if (currentRPM < 0) currentRPM = 0;
-            
-            // Sanity check: reject obviously wrong readings (> 100,000 RPM)
-            if (currentRPM > 100000.0) {
+
+            // Sanity check: reject obviously wrong readings (> 1,000,000 RPM)
+            // 注意：對於高頻測試（如 10kHz），RPM 可能達到 300,000
+            if (currentRPM > 1000000.0) {
                 currentRPM = lastValidRPM; // Keep last valid reading
             } else {
                 lastValidRPM = currentRPM; // Update last valid reading
             }
-            
+
             lastCaptureProcessTime = millis();
-            
+
             // Debug output every 5 seconds when capture data is available
             if (millis() - lastDebugTime > 5000) {
-                Serial.printf("🔍 RPM Debug: period=%u ticks, freq=%.1f Hz, cal_freq=%.1f Hz, RPM=%.1f\n", 
+                Serial.printf("🔍 RPM Debug (MCPWM): period=%u ticks, freq=%.1f Hz, cal_freq=%.1f Hz, RPM=%.1f\n",
                              capturePeriod, measuredFrequency, calibratedFrequency, currentRPM);
                 lastDebugTime = millis();
             }
@@ -1066,7 +1158,7 @@ String getSystemStatus() {
     doc["rpm"] = currentRPM;
     doc["realInputFrequency"] = currentInputFrequency;  // Real tachometer input frequency in Hz
     doc["uptime"] = getSystemUptime();
-    doc["wifiConnected"] = wifiConnected;
+    doc["wifiConnected"] = (WiFi.status() == WL_CONNECTED);  // 直接檢查實際 WiFi 狀態
     doc["wifiIP"] = WiFi.localIP().toString();
     doc["bleConnected"] = bleProvisioning.isDeviceConnected();
     doc["freeHeap"] = ESP.getFreeHeap();

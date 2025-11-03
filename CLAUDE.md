@@ -4,12 +4,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-This is an ESP32-based motor control system with PWM generation, RPM monitoring, BLE WiFi provisioning, and a web-based dashboard. The firmware runs on ESP32-WROOM-32 and provides:
-- PWM control (10 Hz - 500 kHz) with adaptive resolution
-- RPM measurement via hardware pulse counter with configurable pole pairs
+This is an ESP32-S3-based motor control system with PWM generation, RPM monitoring, BLE WiFi provisioning, and a web-based dashboard. The firmware runs on **ESP32-S3-DevKitC-1-N16R8** (16MB Flash + 8MB PSRAM) and provides:
+- PWM control (10 Hz - 500 kHz) with adaptive resolution using LEDC peripheral
+- RPM measurement via **MCPWM capture peripheral** (80 MHz hardware timer, 12.5ns resolution) with configurable pole pairs
 - BLE provisioning for WiFi credentials
 - Web dashboard for real-time motor control and monitoring
 - EEPROM persistence for settings
+- **USB-CDC support** for direct USB serial communication (no UART chip required)
+- **RGB LED status indicator** (WS2812 on GPIO 48)
 
 ## Build Commands
 
@@ -34,7 +36,7 @@ pio run --target upload && pio run --target uploadfs && pio device monitor --bau
 **CRITICAL**: Always upload firmware before filesystem. The filesystem contains web interface files in the `data/` directory.
 
 ### Serial Port Configuration
-The upload port is configured in `platformio.ini` as `upload_port = COM12`. Update this if using a different port.
+The upload port is configured in `platformio.ini` as `upload_port = COM22`. Update this if using a different port.
 
 ## Architecture Overview
 
@@ -45,11 +47,11 @@ The system operates through distinct states managed in `main.cpp`:
 1. **SYSTEM_BLE_PROVISIONING**: Initial state at power-up
    - BLE advertising active, WiFi disabled
    - Waiting for WiFi credentials via BLE
-   - Status LED: slow blink (1 Hz)
+   - **RGB LED**: slow blink blue (1 Hz)
 
 2. **SYSTEM_WIFI_CONNECTING**: After receiving credentials
    - Attempting WiFi connection (30 second timeout)
-   - Status LED: fast blink (5 Hz)
+   - **RGB LED**: fast blink yellow (5 Hz)
 
 3. **SYSTEM_WIFI_CONNECTED**: WiFi connected, web server NOT started
    - Waiting for manual "START_WEB" command via BLE
@@ -60,7 +62,7 @@ The system operates through distinct states managed in `main.cpp`:
    - Web server active and serving dashboard
    - BLE remains active alongside WiFi
    - RPM monitoring active
-   - Status LED: solid on
+   - **RGB LED**: solid green (connected) or blinking red (disconnected)
 
 ### Key Architectural Components
 
@@ -77,7 +79,7 @@ The system operates through distinct states managed in `main.cpp`:
 - **Persistent Operation**: BLE remains active after WiFi connection for future commands
 
 #### 2. PWM Generation (`main.cpp` - `setPWMFrequency()` and `setPWMDuty()`)
-- **Hardware**: ESP32 LEDC peripheral on GPIO 12
+- **Hardware**: ESP32-S3 LEDC peripheral on **GPIO 10**
 - **Adaptive Resolution**:
   - 10-bit (1024 levels) for frequencies ≤ 40 kHz
   - 9-bit (512 levels) for 40-80 kHz
@@ -89,12 +91,14 @@ The system operates through distinct states managed in `main.cpp`:
 - **Frequency-adaptive fallback**: Automatically reduces resolution if timer config fails
 
 #### 3. RPM Measurement (`main.cpp` - `setupRPMCounter()` and `updateRPM()`)
-- **Hardware**: ESP32 MCPWM timer capture peripheral on GPIO 13
-- **Interrupt-driven**: ISR handler `capture_isr_handler()` captures pulse edges
+- **Hardware**: ESP32-S3 **MCPWM capture peripheral** (CAP0) on **GPIO 11**
+- **Capture Timer**: 80 MHz APB clock hardware timer (12.5ns resolution) for precise edge timing
+- **Callback-driven**: ISR `mcpwm_capture_callback()` processes rising edge captures
 - **Calculation**: `RPM = (Frequency × 60) / Pole Pairs`
-- **Timer**: 80 MHz capture timer for high precision
+- **Frequency Measurement**: `Frequency = TIMER_FREQ / capture_period_ticks`
 - **Timeout**: Sets RPM to 0 if no signal for >1 second
 - **Configurable Pole Pairs**: 1-12 pole pairs, default 2
+- **ESP-IDF MCPWM API**: Uses ESP-IDF MCPWM driver directly for maximum precision and hardware offloading
 
 #### 4. Settings Persistence (`main.cpp` - `saveSettings()` and `loadSettings()`)
 - **Storage**: ESP32 Preferences API (EEPROM-style)
@@ -186,6 +190,14 @@ else { /* error */ }
 ```
 Do NOT use `{status: "ok"}` or other formats - the frontend specifically checks `data.success`.
 
+#### Web Interface JavaScript Variable Naming
+**CRITICAL**: The `data/index.html` uses multiple `setInterval()` timers with distinct purposes. Avoid variable name collisions:
+- `updateInterval` - System status updates (every 2 seconds)
+- `rpmDisplayUpdateInterval` - RPM number display updates (every 1 second)
+- `rpmChartUpdateInterval` - RPM chart data fetching (every 100ms when chart is visible)
+
+When adding new intervals, use descriptive names that clearly indicate their purpose. Variable name collisions will cause features to fail silently (e.g., RPM chart not updating).
+
 ### Common Development Tasks
 
 #### Adding a New Web API Endpoint
@@ -266,14 +278,16 @@ When adding new BLE commands:
    # Navigate to IP shown in serial monitor
    ```
 
-### Pin Configuration
-- **GPIO 12**: PWM output (motor driver control)
-- **GPIO 13**: RPM input (tachometer signal, 3.3V compatible)
-- **GPIO 2**: Status LED (built-in)
+### Pin Configuration (ESP32-S3-DevKitC-1)
+- **GPIO 10**: PWM output (motor driver control)
+- **GPIO 11**: RPM input (tachometer signal, 3.3V compatible)
+- **GPIO 48**: RGB Status LED (WS2812 built-in on ESP32-S3-DevKitC-1)
+- **GPIO 19-20**: Reserved for USB (USB D-/D+)
+- **Avoid GPIO 0, 3, 45, 46**: Strapping pins
 
 ### Important Constants
 ```cpp
-// Firmware version (main.cpp:12)
+// Firmware version (main.cpp:15)
 #define FIRMWARE_VERSION "1.0.0"  // Edit this to update version
 
 // Default values (main.cpp)
@@ -287,7 +301,40 @@ When adding new BLE commands:
 #define PWM_TIMER           LEDC_TIMER_0
 #define PWM_RESOLUTION      LEDC_TIMER_10_BIT
 #define RPM_UPDATE_INTERVAL 100    // ms
+#define MCPWM_CAP_TIMER_CLK 80000000  // 80MHz APB clock (12.5ns resolution)
 ```
+
+### Hardware Resources (ESP32-S3-DevKitC-1-N16R8)
+
+**Flash Memory**: 16MB
+- Application firmware: ~1.4 MB (current)
+- OTA partition: Available for future updates
+- SPIFFS filesystem: ~1.5 MB (configurable)
+- Available space: ~13 MB for expansion
+
+**PSRAM**: 8MB (OPI Octal SPI)
+- Type: OPI PSRAM (higher bandwidth than QPI)
+- Accessible via `ESP.getPsramSize()` and `ESP.getFreePsram()`
+- Enabled with `BOARD_HAS_PSRAM` build flag
+- Use cases:
+  - Large JSON document parsing
+  - Image/data buffers
+  - Audio processing
+  - Data logging
+  - Future feature expansion
+
+**RAM**: 512KB total
+- SRAM0: 192 KB
+- SRAM1: 128 KB
+- SRAM2: 192 KB
+- Current usage: ~67 KB (20.5%)
+
+**CPU**: Dual-core Xtensa LX7
+- Frequency: 240 MHz (configurable)
+- Core 0: Protocol CPU (WiFi/BLE stack)
+- Core 1: Application CPU (main code)
+
+**Verification**: Run the firmware and check serial output for hardware info display showing Flash and PSRAM sizes.
 
 ### Firmware Version Management
 The firmware version is stored in `main.cpp:12` as `FIRMWARE_VERSION` and is accessible via:
@@ -308,15 +355,26 @@ When making changes, verify:
 6. **Serial Output**: No error messages during normal operation
 
 ### Known Limitations
-- WiFi is 2.4 GHz only (ESP32 hardware limitation)
+- WiFi is 2.4 GHz only (ESP32-S3 hardware limitation)
 - BLE notifications may truncate long strings (use "IP" command for full IP address)
-- SPIFFS has limited space (~1.5 MB) - keep web files minimal
+- SPIFFS has limited space (~1.5 MB default) - keep web files minimal (expandable with 16MB Flash)
 - Maximum PWM frequency depends on desired resolution (trade-off)
 - RPM measurement requires 3.3V compatible tachometer signal
+- **ESP32-S3 Specific**:
+  - First upload may require holding BOOT button to enter download mode
+  - USB-CDC mode: Serial port may disconnect/reconnect after firmware upload
+  - GPIO 19-20 reserved for USB functionality when USB-CDC enabled
+  - MCPWM API uses 80 MHz APB clock for capture timing
+- **PSRAM (N16R8)**:
+  - PSRAM is slower than internal SRAM (~40 MB/s vs ~200 MB/s)
+  - Best for large buffers, not for high-frequency access
+  - Slightly higher power consumption when enabled
+  - Verify PSRAM detection via serial output on boot
 
 ### Code Style Notes
 - Use `Serial.printf()` with emoji markers for user-friendly debug output
 - All timing uses `millis()` for non-blocking operation
-- Callbacks used extensively to decouple BLE provisioning from main logic
+- Callbacks used extensively to decouple BLE provisioning from main logic and for MCPWM capture events
 - State machine pattern for system state management
 - Preferences API for EEPROM-style storage (not raw EEPROM)
+- ESP-IDF driver APIs (LEDC, MCPWM) used directly for hardware peripherals, bypassing Arduino abstractions where needed for precision

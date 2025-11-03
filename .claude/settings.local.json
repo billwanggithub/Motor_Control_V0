@@ -2,7 +2,12 @@
   "permissions": {
     "allow": [
       "Read(//d/Temp/**)",
-      "Bash(pio run:*)"
+      "Bash(pio run:*)",
+      "Bash(pio device monitor:*)",
+      "Bash(timeout /t 3)",
+      "Bash(nul)",
+      "Bash(ping:*)",
+      "WebFetch(domain:192.168.19.222)"
     ],
     "deny": [],
     "ask": []

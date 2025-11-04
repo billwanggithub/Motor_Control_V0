@@ -188,19 +188,41 @@ void setup() {
     // 套用從 EEPROM 載入的 LED 亮度設定
     statusLED.setBrightness(motorSettings.ledBrightness);
     Serial.printf("✅ LED brightness set to %d/255\n", motorSettings.ledBrightness);
-    
+
     Serial.println("Setting up PWM...");
     setupPWM();
-    
+
     Serial.println("Setting up RPM counter...");
     setupRPMCounter();
-    
+
     // Start BLE provisioning
     Serial.println("Setting up BLE provisioning...");
     setupBLEProvisioning();
-    
-    Serial.println("🎉 System initialized - waiting for BLE provisioning!");
-    Serial.println("📱 Use BLE app to connect and provide WiFi credentials");
+
+    // 檢查是否有保存的 WiFi 設定，如果有則自動連接
+    if (motorSettings.wifiSSID.length() > 0 && motorSettings.wifiPassword.length() > 0) {
+        Serial.println("\n📡 偵測到保存的 WiFi 設定，嘗試自動連接...");
+        Serial.printf("🔗 SSID: %s\n", motorSettings.wifiSSID.c_str());
+
+        currentSystemState = SYSTEM_WIFI_CONNECTING;
+        connectToWiFi(motorSettings.wifiSSID, motorSettings.wifiPassword);
+
+        // 如果連接成功，自動啟動 Web 伺服器
+        if (WiFi.status() == WL_CONNECTED) {
+            Serial.println("🌐 WiFi 連接成功，自動啟動 Web 伺服器...");
+            setupWebServer();
+            currentSystemState = SYSTEM_RUNNING;
+            Serial.println("✅ 系統完全啟動！");
+            Serial.printf("🌐 存取儀表板：http://%s\n", WiFi.localIP().toString().c_str());
+        } else {
+            Serial.println("⚠️  WiFi 自動連接失敗，返回 BLE 配置模式");
+            currentSystemState = SYSTEM_BLE_PROVISIONING;
+        }
+    } else {
+        Serial.println("🎉 System initialized - waiting for BLE provisioning!");
+        Serial.println("📱 Use BLE app to connect and provide WiFi credentials");
+        Serial.println("💡 或使用 CDC Console 命令：set wifi_ssid / set wifi_password");
+    }
 }
 
 void loop() {

@@ -81,10 +81,11 @@ The system operates through distinct states managed in `main.cpp`:
   - 10-bit (1024 levels) for frequencies ≤ 40 kHz
   - 9-bit (512 levels) for 40-80 kHz
   - 8-bit (256 levels) for > 80 kHz
-- **⚠️ Edge Case Handling** (CRITICAL for accuracy):
-  - 0% duty: LEDC stopped, GPIO set to constant LOW
-  - 100% duty: LEDC stopped, GPIO set to constant HIGH
-  - Normal range: Use LEDC PWM
+- **Cycle-Synchronized Updates** (CRITICAL for signal continuity):
+  - Uses LEDC fade service with `fade_time=0` for cycle-boundary updates
+  - PWM changes occur only at the start of next PWM cycle (no mid-cycle glitches)
+  - Maximum update latency: one PWM period (e.g., 0.1ms at 10kHz)
+  - Fade service initialized in `setupPWM()` with shared interrupt flags to avoid conflicts with BLE/WiFi/MCPWM
 - **Frequency-adaptive fallback**: Automatically reduces resolution if timer config fails
 
 #### 3. RPM Measurement (`main.cpp` - `setupRPMCounter()` and `updateRPM()`)
@@ -156,26 +157,35 @@ FW/
 
 ### Critical Implementation Details
 
-#### ⚠️ PWM Edge Cases (ALWAYS Handle)
-When modifying PWM code, special handling is required for 0% and 100% duty cycles:
+#### ⚠️ PWM Cycle-Synchronized Updates (ALWAYS Use)
+**All PWM duty and frequency changes MUST use the LEDC fade mechanism** to ensure updates occur at cycle boundaries:
 ```cpp
-// 0% duty: Stop PWM, set GPIO LOW
-if (duty <= 0.0) {
-    ledc_stop(PWM_MODE, PWM_CHANNEL, 0);
-    pinMode(PWM_OUTPUT_PIN, OUTPUT);
-    digitalWrite(PWM_OUTPUT_PIN, LOW);
-}
-// 100% duty: Stop PWM, set GPIO HIGH
-else if (duty >= 100.0) {
-    ledc_stop(PWM_MODE, PWM_CHANNEL, 1);
-    pinMode(PWM_OUTPUT_PIN, OUTPUT);
-    digitalWrite(PWM_OUTPUT_PIN, HIGH);
-}
-// Normal range: Use LEDC PWM
-else {
-    // Re-attach LEDC and set duty value
+// CORRECT: Use fade service for cycle-synchronized update
+ledc_set_fade_with_time(PWM_MODE, PWM_CHANNEL, dutyValue, 0);  // fade_time=0 = immediate at next cycle
+ledc_fade_start(PWM_MODE, PWM_CHANNEL, LEDC_FADE_NO_WAIT);
+
+// WRONG: Direct update causes mid-cycle changes and glitches
+ledc_set_duty(PWM_MODE, PWM_CHANNEL, dutyValue);
+ledc_update_duty(PWM_MODE, PWM_CHANNEL);
+```
+
+**Why this matters**: Direct duty updates with `ledc_update_duty()` can change the PWM output in the middle of a cycle, causing:
+- Waveform discontinuities and glitches
+- Incorrect pulse widths in the transition cycle
+- Potential issues with motor drivers or other sensitive loads
+
+The fade service with `fade_time=0` ensures the change happens cleanly at the start of the next PWM period.
+
+**CRITICAL: Change Detection Required** (Added 2025-11-04)
+To prevent unnecessary hardware reconfiguration (which causes glitches), both `setPWMFrequency()` and `setPWMDuty()` implement change detection:
+```cpp
+// Skip if value hasn't changed
+if (frequency == motorSettings.frequency) {
+    return;  // Avoid unnecessary timer reconfiguration
 }
 ```
+
+This is especially important for Web interface control, which sends all parameters on every update. Without change detection, `setPWMFrequency()` would reconfigure the LEDC timer even when frequency hasn't changed, causing severe glitches during duty-only adjustments.
 
 #### BLE and WiFi Coexistence
 The system keeps BLE active alongside WiFi:
@@ -294,7 +304,7 @@ Use 115200 baud. The code has extensive debug output with emoji markers:
    - BLE IP truncation: Use CDC `ip` command or BLE "IP" command for full address
 
 3. **PWM/RPM Issues**:
-   - "PWM not accurate at 0% or 100%": Verify edge case handling in `setPWMDuty()`
+   - "PWM has glitches when changing": Verify using fade service (see "PWM Cycle-Synchronized Updates" section)
    - "RPM always 0": Check tachometer connections (GPIO 11), pole pairs setting, and signal level (3.3V)
 
 4. **Settings Issues**:
@@ -309,7 +319,7 @@ Use 115200 baud. The code has extensive debug output with emoji markers:
 When making changes, verify:
 1. CDC Console workflow (full flow without BLE)
 2. BLE provisioning flow (credentials → web server start)
-3. PWM edge cases (0%, 50%, 100% duty at various frequencies)
+3. PWM cycle-synchronized updates (use oscilloscope to verify no glitches at cycle boundaries when changing duty/frequency)
 4. RPM measurement accuracy (use known input frequency)
 5. Settings persistence (save → reboot → verify auto-load)
 6. Web interface controls and API responses
@@ -382,3 +392,4 @@ When making changes, verify:
 - State machine pattern for system state management
 - Preferences API for EEPROM-style storage (not raw EEPROM)
 - ESP-IDF driver APIs (LEDC, MCPWM) used directly for hardware peripherals for maximum precision
+- PWM 的佔空比或頻率更新在下一個完整的 PWM週期才生效,避免在當前週期中途改變造成不連續

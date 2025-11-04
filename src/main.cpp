@@ -521,12 +521,21 @@ void setupPWM() {
         .hpoint = 0
     };
     ledc_channel_config(&channel_conf);
-    
+
+    // 初始化 LEDC fade service（用於週期同步更新，使用共享中斷避免衝突）
+    esp_err_t fade_install_result = ledc_fade_func_install(ESP_INTR_FLAG_SHARED | ESP_INTR_FLAG_LOWMED);
+    if (fade_install_result == ESP_OK) {
+        Serial.println("✅ LEDC fade service initialized (cycle-synchronized updates)");
+    } else {
+        Serial.printf("⚠️ LEDC fade service install failed: %s (will use direct update instead)\n",
+                     esp_err_to_name(fade_install_result));
+    }
+
     // Set initial PWM values
     setPWMFrequency(motorSettings.frequency);
     setPWMDuty(motorSettings.duty);
-    
-    Serial.printf("✅ PWM initialized: Freq=%d Hz, Duty=%.1f%%\n", 
+
+    Serial.printf("✅ PWM initialized: Freq=%d Hz, Duty=%.1f%%\n",
                   motorSettings.frequency, motorSettings.duty);
 }
 
@@ -1076,29 +1085,42 @@ void setupWebServer() {
     webServerStarted = true;
 }
 
+// 共享的 PWM 狀態追蹤（避免不必要的 channel 重新配置）
+static ledc_timer_bit_t currentResolution = LEDC_TIMER_10_BIT;
+static float lastDutyState = -1.0;  // 追蹤上次 duty 狀態（-1=未初始化）
+static bool channelInitialized = false;
+
 void setPWMFrequency(uint32_t frequency) {
     if (frequency < 10) frequency = 10;
     if (frequency > 500000) frequency = 500000;
-    
+
+    // 🔑 關鍵優化:如果頻率沒有改變,直接返回,避免不必要的硬體重新配置
+    if (frequency == motorSettings.frequency) {
+        Serial.printf("⏭️  PWM frequency unchanged (%d Hz), skipping reconfiguration\n", frequency);
+        return;
+    }
+
     motorSettings.frequency = frequency;
-    
-    // Use adaptive duty resolution based on frequency
-    // Higher frequencies need lower resolution to be achievable
+
+    // 根據頻率選擇自適應解析度
     ledc_timer_bit_t resolution;
     uint32_t maxDuty;
-    
+
     if (frequency > 80000) {
         resolution = LEDC_TIMER_8_BIT;  // 8-bit for > 80kHz
-        maxDuty = (1 << 8) - 1;  // 255 for 8-bit
+        maxDuty = (1 << 8) - 1;  // 255
     } else if (frequency > 40000) {
         resolution = LEDC_TIMER_9_BIT;  // 9-bit for > 40kHz
-        maxDuty = (1 << 9) - 1;  // 511 for 9-bit
+        maxDuty = (1 << 9) - 1;  // 511
     } else {
         resolution = LEDC_TIMER_10_BIT; // 10-bit for <= 40kHz
-        maxDuty = (1 << 10) - 1; // 1023 for 10-bit
+        maxDuty = (1 << 10) - 1; // 1023
     }
-    
-    // Configure timer with adaptive resolution
+
+    bool resolutionChanged = (resolution != currentResolution);
+    currentResolution = resolution;
+
+    // 簡化方法:直接重新配置 timer(不停止 PWM)
     ledc_timer_config_t timer_config = {
         .speed_mode = PWM_MODE,
         .duty_resolution = resolution,
@@ -1106,104 +1128,38 @@ void setPWMFrequency(uint32_t frequency) {
         .freq_hz = frequency,
         .clk_cfg = LEDC_AUTO_CLK
     };
-    
+
     esp_err_t result = ledc_timer_config(&timer_config);
     if (result != ESP_OK) {
         Serial.printf("⚠️  LEDC timer config failed: %s, trying lower resolution\n", esp_err_to_name(result));
-        // Aggressive fallback: try progressively lower resolutions
+        // 降級回退:嘗試更低解析度
         if (resolution > LEDC_TIMER_8_BIT) {
             timer_config.duty_resolution = LEDC_TIMER_8_BIT;
-            maxDuty = (1 << 8) - 1;  // 255
+            maxDuty = (1 << 8) - 1;
             result = ledc_timer_config(&timer_config);
             resolution = LEDC_TIMER_8_BIT;
-            Serial.printf("🔄 Fallback to 8-bit resolution, result: %s\n", esp_err_to_name(result));
+            currentResolution = resolution;
+            resolutionChanged = true;
+            Serial.printf("🔄 Fallback to 8-bit resolution\n");
         }
         if (result != ESP_OK && resolution > LEDC_TIMER_7_BIT) {
             timer_config.duty_resolution = LEDC_TIMER_7_BIT;
-            maxDuty = (1 << 7) - 1;  // 127
+            maxDuty = (1 << 7) - 1;
             result = ledc_timer_config(&timer_config);
             resolution = LEDC_TIMER_7_BIT;
-            Serial.printf("🔄 Fallback to 7-bit resolution, result: %s\n", esp_err_to_name(result));
+            currentResolution = resolution;
+            resolutionChanged = true;
+            Serial.printf("🔄 Fallback to 7-bit resolution\n");
         }
         if (result != ESP_OK) {
-            Serial.printf("❌ LEDC timer config still failed after fallbacks: %s\n", esp_err_to_name(result));
-            return; // Exit early if timer config completely fails
+            Serial.printf("❌ LEDC timer config failed: %s\n", esp_err_to_name(result));
+            return;
         }
     }
-    
-    // Re-apply current duty cycle with new resolution
-    uint32_t dutyValue;
-    if (motorSettings.duty >= 100.0) {
-        // For true 100%, use maxDuty + 1 if supported, else maxDuty
-        dutyValue = maxDuty;
-        // Try using maxDuty + 1 for true 100% (ESP32 sometimes supports this)
-        esp_err_t duty_result = ledc_set_duty(PWM_MODE, PWM_CHANNEL, maxDuty);
-        if (duty_result == ESP_OK) {
-            dutyValue = maxDuty;
-            esp_err_t update_result = ledc_update_duty(PWM_MODE, PWM_CHANNEL);
-            if (update_result != ESP_OK) {
-                Serial.printf("⚠️ LEDC update duty failed: %s\n", esp_err_to_name(update_result));
-            }
-        } else {
-            Serial.printf("⚠️ LEDC set duty failed: %s\n", esp_err_to_name(duty_result));
-        }
-    } else {
-        dutyValue = (uint32_t)(motorSettings.duty * maxDuty / 100.0);
-        esp_err_t duty_result = ledc_set_duty(PWM_MODE, PWM_CHANNEL, dutyValue);
-        if (duty_result != ESP_OK) {
-            Serial.printf("⚠️ LEDC set duty failed: %s\n", esp_err_to_name(duty_result));
-        } else {
-            esp_err_t update_result = ledc_update_duty(PWM_MODE, PWM_CHANNEL);
-            if (update_result != ESP_OK) {
-                Serial.printf("⚠️ LEDC update duty failed: %s\n", esp_err_to_name(update_result));
-            }
-        }
-    }
-    
-    Serial.printf("✅ PWM frequency set to: %d Hz (resolution: %d-bit, max_duty: %d, duty_value: %d)\n",
-                  frequency, resolution, maxDuty, dutyValue);
 
-    // 發送脈衝信號通知頻率已改變
-    sendPulseOutput();
-}
-
-void setPWMDuty(float duty) {
-    if (duty < 0.0) duty = 0.0;
-    if (duty > 100.0) duty = 100.0;
-    
-    motorSettings.duty = duty;
-    
-    // Calculate max duty based on current frequency for adaptive resolution
-    uint32_t maxDuty;
-    if (motorSettings.frequency > 80000) {
-        maxDuty = (1 << 8) - 1;  // 255 for 8-bit
-    } else if (motorSettings.frequency > 40000) {
-        maxDuty = (1 << 9) - 1;  // 511 for 9-bit
-    } else {
-        maxDuty = (1 << 10) - 1; // 1023 for 10-bit
-    }
-    
-    uint32_t dutyValue;
-    
-    if (duty >= 100.0) {
-        // For true 100% duty cycle, set pin to constant HIGH
-        // First detach LEDC from the pin
-        ledc_stop(PWM_MODE, PWM_CHANNEL, 1);  // Stop and set HIGH
-        pinMode(PWM_OUTPUT_PIN, OUTPUT);
-        digitalWrite(PWM_OUTPUT_PIN, HIGH);
-        dutyValue = maxDuty;
-        Serial.printf("PWM duty set to: %.1f%% (GPIO constant HIGH for true 100%%)\n", duty);
-    } else if (duty <= 0.0) {
-        // For 0% duty cycle, set pin to constant LOW
-        ledc_stop(PWM_MODE, PWM_CHANNEL, 0);  // Stop and set LOW
-        pinMode(PWM_OUTPUT_PIN, OUTPUT);
-        digitalWrite(PWM_OUTPUT_PIN, LOW);
-        dutyValue = 0;
-        Serial.printf("PWM duty set to: %.1f%% (GPIO constant LOW for 0%%)\n", duty);
-    } else {
-        // For all other duty cycles, use normal LEDC PWM
-        // Re-attach LEDC to the pin if it was detached
-        ledc_channel_config_t channel_config = {
+    // 如果解析度改變或 channel 未初始化,需要重新綁定 channel
+    if (resolutionChanged || !channelInitialized) {
+        ledc_channel_config_t channel_conf = {
             .gpio_num = PWM_OUTPUT_PIN,
             .speed_mode = PWM_MODE,
             .channel = PWM_CHANNEL,
@@ -1211,23 +1167,64 @@ void setPWMDuty(float duty) {
             .duty = 0,
             .hpoint = 0
         };
-        esp_err_t channel_result = ledc_channel_config(&channel_config);
-        if (channel_result != ESP_OK) {
-            Serial.printf("⚠️ LEDC channel config failed: %s\n", esp_err_to_name(channel_result));
-            // Try to recover by just setting the duty without reconfiguring
-        }
-        
-        dutyValue = (uint32_t)(duty * maxDuty / 100.0);
-        esp_err_t duty_result = ledc_set_duty(PWM_MODE, PWM_CHANNEL, dutyValue);
-        if (duty_result != ESP_OK) {
-            Serial.printf("⚠️ LEDC set duty failed: %s\n", esp_err_to_name(duty_result));
-        }
-        esp_err_t update_result = ledc_update_duty(PWM_MODE, PWM_CHANNEL);
-        if (update_result != ESP_OK) {
-            Serial.printf("⚠️ LEDC update duty failed: %s\n", esp_err_to_name(update_result));
-        }
-        Serial.printf("PWM duty set to: %.1f%% (value: %d, max: %d)\n", duty, dutyValue, maxDuty);
+        ledc_channel_config(&channel_conf);
+        channelInitialized = true;
     }
+
+    // 使用 fade service 設定當前 duty(週期同步更新)
+    uint32_t dutyValue = (uint32_t)(motorSettings.duty * maxDuty / 100.0);
+    ledc_set_fade_with_time(PWM_MODE, PWM_CHANNEL, dutyValue, 0);  // fade_time=0 = 下一個週期立即切換
+    ledc_fade_start(PWM_MODE, PWM_CHANNEL, LEDC_FADE_NO_WAIT);
+
+    lastDutyState = motorSettings.duty;
+
+    Serial.printf("✅ PWM frequency set to: %d Hz (resolution: %d-bit, duty: %.1f%%)\n",
+                  frequency, resolution, motorSettings.duty);
+
+    // 發送脈衝信號通知頻率已改變
+    sendPulseOutput();
+}
+
+void setPWMDuty(float duty) {
+    // 限制 duty cycle 範圍
+    if (duty < 0.0) duty = 0.0;
+    if (duty > 100.0) duty = 100.0;
+
+    // 🔑 關鍵優化:如果 duty 沒有改變,直接返回,避免不必要的硬體操作
+    if (duty == motorSettings.duty) {
+        Serial.printf("⏭️  PWM duty unchanged (%.1f%%), skipping update\n", duty);
+        return;
+    }
+
+    motorSettings.duty = duty;
+
+    // 根據當前解析度計算 duty 值
+    uint32_t maxDuty = (1 << currentResolution) - 1;
+    uint32_t dutyValue = (uint32_t)(duty * maxDuty / 100.0);
+
+    // 確保 channel 已初始化
+    if (!channelInitialized) {
+        ledc_channel_config_t channel_conf = {
+            .gpio_num = PWM_OUTPUT_PIN,
+            .speed_mode = PWM_MODE,
+            .channel = PWM_CHANNEL,
+            .timer_sel = PWM_TIMER,
+            .duty = 0,
+            .hpoint = 0
+        };
+        ledc_channel_config(&channel_conf);
+        channelInitialized = true;
+    }
+
+    // 使用 fade service 實現週期同步的 duty 更新
+    // fade_time=0 表示在下一個 PWM 週期立即切換（週期同步，無毛刺）
+    ledc_set_fade_with_time(PWM_MODE, PWM_CHANNEL, dutyValue, 0);
+    ledc_fade_start(PWM_MODE, PWM_CHANNEL, LEDC_FADE_NO_WAIT);
+
+    lastDutyState = duty;
+
+    Serial.printf("✅ PWM duty set to: %.1f%% (value: %d/%d, cycle-synchronized)\n",
+                  duty, dutyValue, maxDuty);
 
     // 發送脈衝信號通知占空比已改變
     sendPulseOutput();

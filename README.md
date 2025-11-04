@@ -124,13 +124,17 @@ start_web               # 啟動 Web 伺服器
   - 40-80 kHz：9-bit (512 levels)
   - \> 80 kHz：8-bit (256 levels)
 - **特殊處理**：0% 與 100% 責任週期使用 GPIO 直接輸出，確保真正的全關/全開
+- **週期同步更新**：使用 LEDC fade service 確保 PWM 參數變更發生在週期邊界，避免訊號不連續和毛刺
+- **變更檢測**：自動跳過未變更的參數設定，避免不必要的硬體重新配置
 
 ### 2. RPM 測量
 - **硬體計數**：使用 ESP32-S3 MCPWM capture 週邊（CAP0）
 - **計時器解析度**：80 MHz APB 時鐘（12.5ns 解析度）
+- **捕獲機制**：中斷驅動（ISR）處理上升緣捕獲事件
 - **極對數**：可設定 1-12 極對數（預設：2）
 - **更新速率**：100ms 刷新間隔
 - **計算公式**：RPM = (頻率 × 60) / 極對數
+- **逾時處理**：訊號消失超過 1 秒自動將 RPM 設為 0
 
 ### 3. RGB LED 狀態指示
 - **藍色慢閃（1 Hz）**：BLE 配置模式，等待憑證
@@ -256,6 +260,91 @@ start_web               # 啟動 Web 伺服器
    - RGB LED：綠色恆亮（已連線）或紅色閃爍（斷線）
    - Web 伺服器運作中
    - BLE 與 WiFi 並存
+
+## 技術架構
+
+### PWM 週期同步更新機制
+
+系統使用 ESP32-S3 的 LEDC fade service 來確保 PWM 參數變更發生在週期邊界：
+
+```cpp
+// 正確方式：使用 fade service 進行週期同步更新
+ledc_set_fade_with_time(PWM_MODE, PWM_CHANNEL, dutyValue, 0);  // fade_time=0 表示在下個週期立即更新
+ledc_fade_start(PWM_MODE, PWM_CHANNEL, LEDC_FADE_NO_WAIT);
+
+// 錯誤方式：直接更新會造成週期中途變更和毛刺
+// ledc_set_duty(PWM_MODE, PWM_CHANNEL, dutyValue);
+// ledc_update_duty(PWM_MODE, PWM_CHANNEL);
+```
+
+**為什麼重要**：
+- 直接使用 `ledc_update_duty()` 會在週期中途改變 PWM 輸出，造成波形不連續和毛刺
+- Fade service 確保變更在下一個 PWM 週期開始時才生效
+- 最大更新延遲為一個 PWM 週期（例如 10kHz 時為 0.1ms）
+
+### 變更檢測機制
+
+系統實現智能變更檢測，避免不必要的硬體重新配置：
+
+```cpp
+// 若數值未變更則跳過
+if (frequency == motorSettings.frequency) {
+    return;  // 避免不必要的計時器重新配置
+}
+```
+
+這對於 Web 介面控制特別重要，因為介面每次更新都會傳送所有參數。若沒有變更檢測，`setPWMFrequency()` 即使頻率未變也會重新配置 LEDC 計時器，在僅調整佔空比時造成嚴重毛刺。
+
+### BLE 與 WiFi 共存
+
+系統設計允許 BLE 與 WiFi 同時運作：
+- BLE 在 SYSTEM_WIFI_CONNECTED 和 SYSTEM_RUNNING 狀態下保持啟用
+- 這允許接收 `"START_WEB"` 命令及未來的 BLE 命令
+- 不會在 WiFi 連線後呼叫 `bleProvisioning.end()` 或 `BLEDevice::deinit()`
+
+### 中斷服務常式（ISR）設計
+
+系統使用多個硬體週邊的 ISR：
+- **MCPWM Capture ISR**：處理 RPM 上升緣捕獲事件
+- **LEDC Fade ISR**：處理 PWM 週期同步更新
+- 所有 ISR 都配置為共享中斷旗標，避免與 BLE/WiFi 衝突
+
+### 檔案系統結構
+
+```
+FW/
+├── src/
+│   ├── main.cpp              # 主應用程式邏輯、狀態機、PWM、RPM、Web 伺服器
+│   └── ble_provisioning.cpp  # BLE 配置實現
+├── include/
+│   └── ble_provisioning.h    # BLE 配置標頭檔
+├── data/
+│   └── index.html            # Web 儀表板介面（上傳至 SPIFFS）
+├── platformio.ini            # 建置配置
+├── CLAUDE.md                 # 開發指南（給 Claude Code 使用）
+└── README.md                 # 使用者文件（本檔案）
+```
+
+### ESP32-S3 特定功能
+
+本專案充分利用 ESP32-S3-DevKitC-1-N16R8 的硬體特性：
+
+**USB-CDC 原生支援**：
+- GPIO 19-20 專用於 USB D-/D+
+- 無需外部 UART 晶片即可進行序列通訊
+- 韌體上傳後序列埠可能會斷線/重新連線
+
+**雙核心處理**：
+- Core 0：協定 CPU（WiFi/BLE 堆疊）
+- Core 1：應用程式 CPU（主程式碼）
+
+**大容量儲存**：
+- 16MB Flash：應用程式（~1.4MB）+ SPIFFS（~1.5MB）+ 預留空間（~13MB）可用於 OTA、資料記錄等
+- 8MB PSRAM（OPI Octal SPI）：適合大型緩衝區、JSON 解析、影像處理
+
+**首次上傳注意事項**：
+- 可能需要按住 BOOT 按鈕進入下載模式
+- 上傳完成後按 RESET 按鈕重新啟動
 
 ## 進階功能
 

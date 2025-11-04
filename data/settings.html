@@ -594,6 +594,7 @@
                 document.getElementById('ledBrightness').value = data.ledBrightness || 25;
                 document.getElementById('ledBrightnessValue').textContent = data.ledBrightness || 25;
                 document.getElementById('wifiSSID').value = data.wifiSSID || '';
+                document.getElementById('wifiPassword').value = data.wifiPassword || '';
 
                 showMessage('設置載入成功 / Settings loaded successfully', 'success');
             } catch (error) {
@@ -619,7 +620,8 @@
                 };
 
                 const password = document.getElementById('wifiPassword').value;
-                if (password && password.length >= 8) {
+                // 只在用戶實際修改密碼時才發送（不發送占位符 "********"）
+                if (password && password.length >= 8 && password !== '********') {
                     settings.wifiPassword = password;
                 }
 

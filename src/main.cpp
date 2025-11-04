@@ -820,7 +820,8 @@ void setupWebServer() {
         doc["maxFrequency"] = motorSettings.maxFrequency;
         doc["polePairs"] = motorSettings.polePairs;
         doc["wifiSSID"] = motorSettings.wifiSSID;
-        doc["wifiPassword"] = ""; // 不返回實際密碼，只返回空字串表示有設置
+        // 不返回實際密碼，但如果已設置則返回占位符
+        doc["wifiPassword"] = motorSettings.wifiPassword.length() > 0 ? "********" : "";
         doc["ledBrightness"] = motorSettings.ledBrightness;
 
         String response;
@@ -1285,6 +1286,14 @@ void saveSettings() {
     preferences.putUInt("rpmUpdate", motorSettings.rpmUpdateRate);
 
     Serial.println("✅ Settings saved to EEPROM");
+
+    // 顯示 WiFi 設定保存狀態
+    if (motorSettings.wifiSSID.length() > 0) {
+        Serial.printf("   📡 WiFi SSID saved: %s\n", motorSettings.wifiSSID.c_str());
+        Serial.printf("   📡 WiFi Password saved: %s (%d characters)\n",
+                     motorSettings.wifiPassword.length() > 0 ? "✅ Yes" : "❌ NO (empty)",
+                     motorSettings.wifiPassword.length());
+    }
 }
 
 void loadSettings() {
@@ -1307,9 +1316,14 @@ void loadSettings() {
                   motorSettings.frequency, motorSettings.duty, motorSettings.polePairs,
                   motorSettings.language.c_str(), motorSettings.ledBrightness, motorSettings.rpmUpdateRate);
 
-    // 顯示 WiFi 設定狀態（不顯示密碼）
+    // 顯示 WiFi 設定狀態（不顯示實際密碼，只顯示長度）
     if (motorSettings.wifiSSID.length() > 0) {
         Serial.printf("📡 Saved WiFi SSID: %s\n", motorSettings.wifiSSID.c_str());
+        Serial.printf("📡 Saved WiFi Password: %s (%d characters)\n",
+                     motorSettings.wifiPassword.length() > 0 ? "✅ Set" : "❌ NOT SET",
+                     motorSettings.wifiPassword.length());
+    } else {
+        Serial.println("📡 No WiFi credentials saved");
     }
 }
 
@@ -1585,7 +1599,8 @@ void processConsoleCommand(String command) {
             // Set WiFi Password
             if (parameter == "wifi_password") {
                 motorSettings.wifiPassword = value;
-                Serial.println("✅ WiFi password set successfully");
+                Serial.printf("✅ WiFi password set successfully (%d characters)\n", value.length());
+                Serial.printf("   Current SSID: %s\n", motorSettings.wifiSSID.length() > 0 ? motorSettings.wifiSSID.c_str() : "(not set)");
                 Serial.println("💡 Use 'save' to persist, then 'wifi connect' to connect");
                 return;
             }

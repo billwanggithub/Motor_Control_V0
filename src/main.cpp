@@ -23,6 +23,7 @@ const char* WIFI_PASSWORD = "0972156072";
 #define PWM_OUTPUT_PIN      10    // PWM output to motor driver
 #define RPM_INPUT_PIN       11    // Tachometer input from motor
 #define STATUS_LED_PIN      48    // Built-in RGB LED (WS2812) on ESP32-S3-DevKitC-1
+#define PULSE_OUTPUT_PIN    12    // Pulse output when PWM frequency/duty changes
 
 // PWM Configuration
 #define PWM_CHANNEL         LEDC_CHANNEL_0
@@ -44,6 +45,7 @@ const char* WIFI_PASSWORD = "0972156072";
 #define DEFAULT_MAX_FREQ    100000 // Hz
 #define DEFAULT_LED_BRIGHTNESS 25  // RGB LED 亮度 (0-255)
 #define DEFAULT_RPM_UPDATE_RATE 100 // RPM 圖表更新率（毫秒），內部設置不對外公開
+#define DEFAULT_PULSE_WIDTH_US 10  // 脈衝寬度（微秒），當 PWM 頻率或占空比改變時
 
 // Structure for motor settings
 struct MotorSettings {
@@ -61,6 +63,7 @@ struct MotorSettings {
     String wifiSSID = "";          // WiFi SSID（保存的認證）
     String wifiPassword = "";      // WiFi 密碼（保存的認證）
     uint32_t rpmUpdateRate = DEFAULT_RPM_UPDATE_RATE; // RPM 圖表更新率（毫秒），內部設置
+    uint16_t pulseWidthUs = DEFAULT_PULSE_WIDTH_US;  // 脈衝寬度（微秒）
 };
 
 // Forward declarations
@@ -88,6 +91,9 @@ void setStatusLEDOff();
 void setStatusLEDBlink(uint8_t r, uint8_t g, uint8_t b);
 void updateLEDBlink(unsigned long interval);
 void setLEDBrightness(uint8_t brightness);
+
+// 脈衝輸出函式
+void sendPulseOutput();
 
 // CDC Console 命令處理
 void processConsoleCommand(String command);
@@ -172,6 +178,11 @@ void setup() {
     Serial.println("✅ SPIFFS mounted successfully");
     
     // Initialize hardware
+    // 初始化脈衝輸出引腳
+    pinMode(PULSE_OUTPUT_PIN, OUTPUT);
+    digitalWrite(PULSE_OUTPUT_PIN, LOW);
+    Serial.printf("✅ Pulse output pin initialized (GPIO %d)\n", PULSE_OUTPUT_PIN);
+
     // 初始化 RGB LED (WS2812)
     statusLED.begin();
     statusLED.setBrightness(DEFAULT_LED_BRIGHTNESS);  // 使用預設亮度初始化
@@ -400,6 +411,15 @@ void onBLEProvisioningComplete() {
     Serial.println("✅ System fully operational - BLE and WiFi both active");
     Serial.printf("🌐 Web server accessible at: http://%s\n", WiFi.localIP().toString().c_str());
     Serial.printf("📱 BLE device still accessible: GMT_Motor_BLE\n");
+}
+
+// ==================== 脈衝輸出函式 ====================
+
+// 發送脈衝信號（當 PWM 頻率或占空比改變時）
+void sendPulseOutput() {
+    digitalWrite(PULSE_OUTPUT_PIN, HIGH);
+    delayMicroseconds(motorSettings.pulseWidthUs);
+    digitalWrite(PULSE_OUTPUT_PIN, LOW);
 }
 
 // ==================== RGB LED 控制函式 (ESP32-S3 WS2812) ====================
@@ -1140,8 +1160,11 @@ void setPWMFrequency(uint32_t frequency) {
         }
     }
     
-    Serial.printf("✅ PWM frequency set to: %d Hz (resolution: %d-bit, max_duty: %d, duty_value: %d)\n", 
+    Serial.printf("✅ PWM frequency set to: %d Hz (resolution: %d-bit, max_duty: %d, duty_value: %d)\n",
                   frequency, resolution, maxDuty, dutyValue);
+
+    // 發送脈衝信號通知頻率已改變
+    sendPulseOutput();
 }
 
 void setPWMDuty(float duty) {
@@ -1205,6 +1228,9 @@ void setPWMDuty(float duty) {
         }
         Serial.printf("PWM duty set to: %.1f%% (value: %d, max: %d)\n", duty, dutyValue, maxDuty);
     }
+
+    // 發送脈衝信號通知占空比已改變
+    sendPulseOutput();
 }
 
 void updateRPM() {

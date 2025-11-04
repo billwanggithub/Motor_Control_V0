@@ -22,6 +22,8 @@
 
 [X] PWM頻率或占空比改變時,在目前的PWM cycle不要變duty or frequcny, 在下一個PWM cycle時, 再一起改變 duty and frequency.也就是說,不管改變的是 duty or frequency, duty 和 frequency 要一起在下一個PWM cycle再一起改變.這樣才能避免glitch and不連續現象. -- SOLVED by MCPWM peripheral
 
+[] when changing PWM duty and frequency from inputbox, only change the output duty and frequency after press enter
+
 ---
 
 # MEMO - 重要問題記錄

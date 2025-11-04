@@ -152,6 +152,8 @@ start_web               # 啟動 Web 伺服器
 - **RGB LED 控制**：亮度滑桿，即時預覽
 - **設定管理**：儲存/載入 EEPROM 設定
 - **系統狀態面板**：顯示運作時間、WiFi 狀態、韌體版本、可用記憶體
+- **多語言支援**：英文 / 簡體中文切換，設定持久化至 EEPROM
+- **雙頁面架構**：主控制台（控制）+ 系統設置（配置）
 
 ## API 端點
 
@@ -340,10 +342,12 @@ FW/
 ├── include/
 │   └── ble_provisioning.h            # BLE 配置標頭檔
 ├── data/
-│   └── index.html                    # Web 儀表板介面（上傳至 SPIFFS）
+│   ├── index.html                    # 主控制台頁面（上傳至 SPIFFS）
+│   └── settings.html                 # 系統設置頁面（上傳至 SPIFFS）
 ├── platformio.ini                    # 建置配置
 ├── CLAUDE.md                         # 開發指南（給 Claude Code 使用）
 ├── PWM_FREQUENCY_CHANGE_FIX.md       # PWM 毛刺修復技術文檔（MCPWM 解決方案）
+├── LANGUAGE_FIX_MEMO.md              # 語言持久化修復技術文檔（2025-11-04）
 ├── TODO_MEMO.md                      # 開發記錄與問題追蹤
 └── README.md                         # 使用者文件（本檔案）
 ```
@@ -374,10 +378,13 @@ FW/
 
 ## 進階功能
 
-### 多語言支援
+### 多語言支援（Updated 2025-11-04）
 - 支援英文（"en"）與簡體中文（"zh-CN"）
-- 透過 Web 儀表板設定面板切換
-- 語言偏好儲存至 EEPROM
+- **語言設定位置**：僅在主控制台頁面提供語言選擇器
+- **設定頁面自動同步**：語言變更會自動同步到設定頁面
+- **持久化儲存**：語言偏好自動儲存至 EEPROM
+- **開機自動載入**：重新開機後自動恢復上次選擇的語言
+- **頁面刷新保持**：重新整理頁面不會重置語言設定
 
 ### 可自訂介面
 - 儀表板標題與副標題（最多 50 字元）
@@ -433,6 +440,7 @@ FW/
 ### 開發資源
 - **CLAUDE.md** - 完整開發指南與 API 文件（給 Claude Code 使用）
 - **PWM_FREQUENCY_CHANGE_FIX.md** - PWM 毛刺問題解決方案技術文檔（MCPWM 實作詳解）
+- **LANGUAGE_FIX_MEMO.md** - 語言持久化修復技術文檔（2025-11-04）
 - **TODO_MEMO.md** - 開發記錄、問題追蹤與解決方案歷程
 - 硬體原理圖與詳細規格請參閱 ESP32-S3-DevKitC-1 官方文件
 - 序列監控器除錯輸出提供完整系統狀態資訊

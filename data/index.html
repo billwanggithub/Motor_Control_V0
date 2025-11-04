@@ -990,10 +990,10 @@
         let currentLanguage = 'en';
         
         // Apply language to UI
-        function applyLanguage(lang) {
+        function applyLanguage(lang, saveToBackend = false) {
             currentLanguage = lang;
             const t = translations[lang];
-            
+
             // Update all elements with data-i18n attribute
             document.querySelectorAll('[data-i18n]').forEach(element => {
                 const key = element.getAttribute('data-i18n');
@@ -1001,20 +1001,28 @@
                     element.textContent = t[key];
                 }
             });
-            
-            // Save language preference
+
+            // Save language preference to localStorage
             localStorage.setItem('language', lang);
-            
-            // Update language on backend
-            fetch('/api/config', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({ language: lang })
-            }).catch(error => {
-                console.error('Error saving language:', error);
-            });
+
+            // Update language on backend only when explicitly requested (user changed language)
+            if (saveToBackend) {
+                fetch('/api/config', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ language: lang })
+                }).then(response => response.json())
+                  .then(data => {
+                      if (data.success) {
+                          console.log('✅ Language saved to backend:', lang);
+                      }
+                  })
+                  .catch(error => {
+                      console.error('❌ Error saving language:', error);
+                  });
+            }
         }
         
         // Get translated text
@@ -1023,17 +1031,46 @@
         }
         
         // Initialize the application
-        function init() {
+        async function init() {
+            // CRITICAL: Load language FIRST from backend to ensure correct display
+            try {
+                const response = await fetch('/api/config');
+                const data = await response.json();
+
+                if (data.language) {
+                    console.log('✅ Language loaded from backend:', data.language);
+                    elements.languageSelect.value = data.language;
+                    applyLanguage(data.language);  // Don't save back to backend
+                } else {
+                    console.log('⚠️ No language in API response, using default');
+                    elements.languageSelect.value = 'en';
+                    applyLanguage('en');
+                }
+
+                // Load RPM update rate from backend
+                if (data.rpmUpdateRate !== undefined) {
+                    rpmUpdateFrequency = data.rpmUpdateRate;
+                    console.log('RPM update rate loaded from backend:', rpmUpdateFrequency, 'ms');
+                }
+            } catch (error) {
+                console.error('❌ Error loading config from backend:', error);
+                // Fallback to localStorage only if API fails
+                const savedLang = localStorage.getItem('language') || 'en';
+                console.log('⚠️ Fallback to localStorage:', savedLang);
+                elements.languageSelect.value = savedLang;
+                applyLanguage(savedLang);
+            }
+
             setupEventListeners();
             updateMaxFrequencyLimit();
             startUpdateLoop();
             loadSettings();
             loadConfiguration();
-            
+
             // Initialize RPM refresh state to match checkbox
             const rpmRefreshCheckbox = document.getElementById('rpmRefreshCheckbox');
             rpmRefreshEnabled = rpmRefreshCheckbox.checked;
-            
+
             // Start RPM data fetching if monitor is visible and refresh is enabled
             const rpmMonitorPanel = document.getElementById('rpmMonitorPanel');
             if (rpmMonitorPanel.style.display !== 'none' && rpmRefreshEnabled) {
@@ -1042,35 +1079,24 @@
                 }
                 startRpmDataFetching(true); // Clear data for new session
             }
-            
+
             // Load display mode preference (RPM/Real Input Frequency)
             displayMode = localStorage.getItem('displayMode') || 'rpm';
             elements.rpmLabel.textContent = displayMode === 'rpm' ? 'RPM' : 'INPUT HZ';
-
-            // Load language preference and RPM update rate from backend
-            fetch('/api/config')
-                .then(response => response.json())
-                .then(data => {
-                    const savedLang = data.language || localStorage.getItem('language') || 'en';
-                    elements.languageSelect.value = savedLang;
-                    applyLanguage(savedLang);
-
-                    // Load RPM update rate from backend
-                    if (data.rpmUpdateRate !== undefined) {
-                        rpmUpdateFrequency = data.rpmUpdateRate;
-                        console.log('RPM update rate loaded from backend:', rpmUpdateFrequency, 'ms');
-                    }
-                })
-                .catch(error => {
-                    console.error('Error loading config:', error);
-                    const savedLang = localStorage.getItem('language') || 'en';
-                    elements.languageSelect.value = savedLang;
-                    applyLanguage(savedLang);
-                });
             
             // Cross-page synchronization
             // Listen for settings updates from settings page
             window.addEventListener('storage', function(e) {
+                // 監聽語言變更
+                if (e.key === 'language' && e.newValue !== null) {
+                    const newLang = e.newValue;
+                    if (newLang !== currentLanguage) {
+                        console.log('Language changed from another page:', newLang);
+                        elements.languageSelect.value = newLang;
+                        applyLanguage(newLang);
+                    }
+                }
+
                 if (e.key === 'settingsUpdated' && e.newValue !== null) {
                     // Settings were updated in settings page, reload config
                     fetch('/api/config')
@@ -1262,7 +1288,7 @@
             
             // Language selector
             elements.languageSelect.addEventListener('change', () => {
-                applyLanguage(elements.languageSelect.value);
+                applyLanguage(elements.languageSelect.value, true);  // Save to backend when user changes language
             });
             
             // RPM Monitor event listeners

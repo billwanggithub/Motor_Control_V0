@@ -145,15 +145,21 @@ The system operates through distinct states managed in `main.cpp`:
 ```
 FW/
 ├── src/
-│   ├── main.cpp              # Main application logic, state machine, PWM, RPM, web server
-│   └── ble_provisioning.cpp  # BLE provisioning implementation
+│   ├── main.cpp                    # Main application logic, state machine, PWM, RPM, web server
+│   ├── main.cpp.ledc_backup        # Deprecated LEDC version (had glitches)
+│   └── ble_provisioning.cpp        # BLE provisioning implementation
 ├── include/
-│   ├── ble_provisioning.h    # BLE provisioning header
-│   └── motor_control.h       # Motor control definitions (if present)
+│   ├── ble_provisioning.h          # BLE provisioning header
+│   └── motor_control.h             # Motor control definitions (if present)
 ├── data/
-│   └── index.html            # Web dashboard interface (uploaded to SPIFFS)
-├── platformio.ini            # Build configuration
-└── README.md                 # User documentation
+│   ├── index.html                  # Main dashboard (uploaded to SPIFFS) - primary control interface
+│   └── settings.html               # Settings page (uploaded to SPIFFS) - system configuration
+├── platformio.ini                  # Build configuration
+├── CLAUDE.md                       # Development guide (this file)
+├── PWM_FREQUENCY_CHANGE_FIX.md     # Technical doc: PWM glitch fix using MCPWM
+├── LANGUAGE_FIX_MEMO.md            # Technical doc: Language persistence fix (2025-11-04)
+├── TODO_MEMO.md                    # Development notes and issue tracking
+└── README.md                       # User documentation (Traditional Chinese)
 ```
 
 ### Critical Implementation Details
@@ -222,6 +228,41 @@ Frontend expects specific response format - do NOT use `{status: "ok"}`:
 - `updateInterval` - System status updates (every 2 seconds)
 - `rpmDisplayUpdateInterval` - RPM number display updates (every 1 second)
 - `rpmChartUpdateInterval` - RPM chart data fetching (every 100ms when chart is visible)
+
+#### Web Interface Language Management (CRITICAL - Updated 2025-11-04)
+**Language Setting Architecture**:
+- **Single Source of Truth**: Language is ONLY set on main page (`index.html`)
+- **Settings page is read-only**: `settings.html` displays current language but provides no selector
+- **Load order is critical**: Language must load FIRST in `init()` using `async/await` before other initialization
+- **Backend is authoritative**: Always load language from `/api/config` (EEPROM), NOT localStorage
+
+**Key Implementation Rules**:
+1. **Main Page (`index.html`)**:
+   - `init()` function MUST be `async`
+   - Language loads via `await fetch('/api/config')` BEFORE other setup
+   - `applyLanguage(lang, saveToBackend)` has second parameter:
+     - `saveToBackend = false` (default) - for loading/syncing, doesn't save to API
+     - `saveToBackend = true` - for user-initiated changes, saves to EEPROM via API
+   - Language selector event: `applyLanguage(value, true)` to save changes
+   - Console logs help debug: `✅ Language loaded from backend: zh-CN`
+
+2. **Settings Page (`settings.html`)**:
+   - NO language selector UI
+   - Loads language from `/api/config` on init (read-only)
+   - Listens to `localStorage` 'language' event for cross-page sync from main page
+   - Updates display via `updateLanguageDisplay()` when main page changes language
+
+**Why This Architecture**:
+- Avoids language sync issues between pages
+- Prevents race conditions where localStorage and EEPROM have different values
+- Ensures page refresh always shows correct language from EEPROM
+- Single point of control reduces complexity
+
+**Common Pitfalls to Avoid**:
+- ❌ Don't save to backend on every `applyLanguage()` call (causes init to overwrite user settings)
+- ❌ Don't use localStorage as source of truth (can desync from EEPROM)
+- ❌ Don't call `applyLanguage()` synchronously during init (race condition with API fetch)
+- ❌ Don't add language selector to settings page (violates single source principle)
 
 ### Common Development Tasks
 

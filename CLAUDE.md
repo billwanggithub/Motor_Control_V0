@@ -11,7 +11,8 @@ This is an ESP32-S3-based motor control system with PWM generation, RPM monitori
 - Web dashboard for real-time motor control and monitoring
 - EEPROM persistence for settings
 - **USB-CDC support** for direct USB serial communication (no UART chip required)
-- **RGB LED status indicator** (WS2812 on GPIO 48)
+- **RGB LED status indicator** (WS2812 on GPIO 48) with adjustable brightness
+- **CDC Console** for serial command-line control and settings management
 
 ## Build Commands
 
@@ -75,6 +76,7 @@ The system operates through distinct states managed in `main.cpp`:
   - `"START_WEB"` - Manually start web server
   - `"IP"` - Query IP address (solves BLE notification truncation)
   - `"VER"` - Query firmware version (returns `VERSION:x.x.x`)
+  - `"LED:value"` - Set RGB LED brightness (0-255, returns `LED_BRIGHTNESS:value`)
 - **State Machine**: Manages provisioning flow with callbacks to main application
 - **Persistent Operation**: BLE remains active after WiFi connection for future commands
 
@@ -109,16 +111,20 @@ The system operates through distinct states managed in `main.cpp`:
   - Step sizes for duty and frequency controls
   - UI customization (title, subtitle, BLE device name)
   - Language preference
+  - RGB LED brightness (0-255)
+  - WiFi credentials (SSID and password)
 - **Auto-load**: Settings automatically restored on boot
+- **Security Note**: WiFi password stored in plaintext in EEPROM - suitable for development/testing
 
 #### 5. Web Server and API (`main.cpp` - `setupWebServer()`)
 - **Port**: 80 (HTTP)
 - **Static Files**: Served from SPIFFS filesystem (`data/index.html`)
 - **API Endpoints**: RESTful JSON API
-  - GET `/api/status` - Complete system status
+  - GET `/api/status` - Complete system status (includes `ledBrightness`)
   - POST `/api/pwm` - Set frequency and/or duty
   - GET `/api/rpm` - Current RPM reading
   - POST `/api/pole-pairs` - Configure pole pairs
+  - GET/POST `/api/led-brightness` - Get/Set RGB LED brightness (0-255)
   - POST `/api/save` - Save settings to EEPROM
   - POST `/api/load` - Load settings from EEPROM
   - GET/POST `/api/config` - UI customization
@@ -127,16 +133,45 @@ The system operates through distinct states managed in `main.cpp`:
 
 #### 6. RGB LED Status Indicator (`main.cpp` - LED control functions)
 - **Hardware**: WS2812 RGB LED on GPIO 48 (built-in on ESP32-S3-DevKitC-1)
+- **Library**: Adafruit_NeoPixel
 - **Functions**:
   - `setStatusLED(r, g, b)` - Set solid color
   - `setStatusLEDOff()` - Turn off LED
   - `setStatusLEDBlink(r, g, b)` - Set blinking color
   - `updateLEDBlink(interval)` - Update blink state in loop()
+  - `setLEDBrightness(brightness)` - Set global brightness (0-255, default 25)
 - **Status Indication**:
   - **Blue slow blink (1 Hz)**: BLE provisioning mode, waiting for credentials
   - **Yellow fast blink (200ms)**: WiFi connecting
   - **Green solid**: WiFi connected and system running
   - **Red blink (500ms)**: WiFi disconnected during operation
+- **Brightness Control**: Adjustable via Web UI, BLE, or CDC Console; persisted to EEPROM
+
+#### 7. CDC Console Command Interface (`main.cpp` - `processConsoleCommand()`)
+- **Access**: Via USB-CDC serial port (115200 baud)
+- **Command Parser**: Simple text-based command system with `processConsoleCommand()`
+- **Independence**: Fully functional without BLE - can configure entire system via serial
+- **Available Commands**:
+  - `help` - Display all available commands
+  - `status` / `show` - Display comprehensive system settings in formatted table
+  - `set <param> <value>` - Modify settings:
+    - `set pwm_freq <Hz>` - PWM frequency (10-500000)
+    - `set pwm_duty <%>` - PWM duty cycle (0-100)
+    - `set led_brightness <0-255>` - RGB LED brightness
+    - `set pole_pairs <1-12>` - Motor pole pairs
+    - `set max_freq <Hz>` - Maximum frequency limit
+    - `set wifi_ssid <ssid>` - Set WiFi SSID (saved to EEPROM)
+    - `set wifi_password <password>` - Set WiFi password (saved to EEPROM)
+  - `save` - Persist all settings to EEPROM
+  - `load` - Restore settings from EEPROM
+  - `reset` - Reset all settings to factory defaults
+  - `wifi <ssid> <password>` - Set WiFi credentials and connect immediately
+  - `wifi connect` - Connect using saved WiFi credentials
+  - `ip` - Display current IP address, gateway, subnet, DNS
+  - `start_web` - Manually start web server (requires WiFi connection)
+- **Output Format**: User-friendly with emoji markers and formatted tables
+- **Error Handling**: Clear error messages with usage hints
+- **Typical Workflow**: `set wifi_ssid` → `set wifi_password` → `save` → `wifi connect` → `ip` → `start_web`
 
 ### File Organization
 
@@ -185,11 +220,17 @@ The system keeps BLE active alongside WiFi:
 
 #### Settings Save/Load Flow
 When adding new settings:
-1. Add field to `MotorSettings` struct in `main.cpp`
-2. Update `saveSettings()` to persist the new field
-3. Update `loadSettings()` to restore the new field with a default value
-4. Add API endpoint to GET/POST the new setting
-5. Update web interface to display and control the setting
+1. Add field to `MotorSettings` struct in `main.cpp` (line ~48)
+2. Add default constant at top of file (e.g., `#define DEFAULT_NEW_SETTING value`)
+3. Update `saveSettings()` to persist the new field using `preferences.put*()` (line ~1164)
+4. Update `loadSettings()` to restore the new field with `preferences.get*()` (line ~1182)
+5. Add to `getSystemStatus()` if needed for `/api/status` endpoint (line ~1213)
+6. Add API endpoint to GET/POST the new setting in `setupWebServer()` (line ~520)
+7. Update web interface (`data/index.html`) to display and control the setting
+8. Add BLE command if needed in `ble_provisioning.cpp::onWrite()` (line ~235)
+9. Add CDC Console command if needed in `processConsoleCommand()` (line ~1349)
+10. Update `printSystemSettings()` to display the new setting (line ~1297)
+11. Update `printConsoleHelp()` to document the command (line ~1269)
 
 #### Web Dashboard API Integration
 Frontend expects specific response format:
@@ -242,52 +283,134 @@ server.on("/api/new-endpoint", HTTP_OPTIONS, []() {
 ```
 
 #### Modifying BLE Commands
-BLE command parsing is in `BLEProvisioningCharacteristicCallbacks::onWrite()` in `ble_provisioning.cpp`:
+BLE command parsing is in `BLEProvisioningCharacteristicCallbacks::onWrite()` in `ble_provisioning.cpp` (line ~235):
 - Format: Simple string commands
 - Response: Set characteristic value and call `notify()`
 - Always provide feedback to user via characteristic value
 
 When adding new BLE commands:
-1. Add command handler in the `onWrite()` method's command parsing section
-2. Update the error message string to include the new command
-3. Set firmware version via `bleProvisioning.setFirmwareVersion()` if needed
-4. Test via BLE app (nRF Connect recommended) to verify response
+1. Add external function declaration at top of `ble_provisioning.cpp` if calling `main.cpp` functions
+2. Add command handler in the `onWrite()` method's command parsing section using `if/else if` chain
+3. Update the error message string to include the new command (line ~330)
+4. Provide clear response format (e.g., `COMMAND_NAME:value`)
+5. Test via BLE app (nRF Connect recommended) to verify response
+
+Example pattern:
+```cpp
+else if (value.startsWith("CMD:")) {
+    String param = value.substring(4);
+    // Process command
+    String response = "CMD_RESULT:" + result;
+    pCharacteristic->setValue(std::string(response.c_str()));
+    pCharacteristic->notify();
+    Serial.printf("📡 Command processed: %s\n", result.c_str());
+}
+```
+
+#### Adding CDC Console Commands
+Console command parsing is in `processConsoleCommand()` in `main.cpp` (line ~1349):
+- Commands are case-insensitive and trimmed automatically
+- Use `if/else if` chain for command matching
+- Helper functions: `printConsoleHelp()` (line ~1269) and `printSystemSettings()` (line ~1297)
+- Special function: `manualStartWebServer()` (line ~430) for starting web server manually
+
+When adding new console commands:
+1. Add command handler in `processConsoleCommand()` using `if (command == "...")` pattern
+2. Update `printConsoleHelp()` to document the new command
+3. Update `printSystemSettings()` if adding a new displayable setting
+4. Provide clear feedback with emoji markers (✅ success, ❌ error, ⚠️ warning, 💡 hint)
+5. Test via serial monitor at 115200 baud
+
+Example pattern:
+```cpp
+// In processConsoleCommand()
+if (command == "mycommand") {
+    // Process command
+    Serial.println("✅ Command executed successfully!");
+    return;
+}
+
+// In printConsoleHelp()
+Serial.println("  mycommand                      - Description of command");
+```
+
+**CDC Console Development Testing**:
+You can develop and test without BLE by using CDC Console exclusively:
+1. Upload firmware: `pio run --target upload`
+2. Open serial monitor: `pio device monitor --baud 115200`
+3. Configure WiFi: `set wifi_ssid MySSID` → `set wifi_password MyPass` → `save`
+4. Connect: `wifi connect`
+5. Check IP: `ip`
+6. Start server: `start_web`
+7. Access dashboard in browser
 
 #### Debugging Tips
 1. **Serial Monitor**: Use 115200 baud. The code has extensive debug output with emoji markers:
    - 🔵 BLE events
    - 🌐 Web server events
    - 📡 WiFi events
+   - 💡 LED brightness events
    - ✅ Success operations
    - ❌ Error conditions
 
-2. **Common Issues**:
+2. **CDC Console Testing**: The `help` command shows all available commands. Use `status` to see current system state. All commands provide immediate feedback.
+
+3. **Common Issues**:
    - "index.html not found": SPIFFS not uploaded - run `pio run --target uploadfs`
-   - "Web server not responding": Need to send "START_WEB" via BLE first
+   - "Web server not responding": Use CDC `start_web` command or send "START_WEB" via BLE
+   - "WiFi not connecting": Check saved credentials with `status` command; use `wifi connect` to retry
+   - "Cannot start web server": Ensure WiFi is connected first - use `ip` command to verify
    - "PWM not accurate at 0% or 100%": Check edge case handling in `setPWMDuty()`
    - "RPM always 0": Check tachometer connections and pole pairs setting
+   - "LED brightness not changing": Check that `setLEDBrightness()` is called after changing `motorSettings.ledBrightness`
+   - "Console commands not working": Verify serial monitor is at 115200 baud and sending newline characters
+   - "Saved WiFi not auto-connecting": System waits for manual connection via BLE or CDC Console
 
-3. **Test Sequence**:
+4. **Test Sequence (CDC Console Method - No BLE Required)**:
    ```bash
    # 1. Upload and monitor
    pio run --target upload && pio run --target uploadfs && pio device monitor
 
-   # 2. Look for BLE initialization
-   # Should see: "✅ BLE Provisioning started successfully"
+   # 2. Look for initialization and settings load
+   # Should see: "✅ Settings loaded: ... LED Brightness=25"
+   # Should see: "📡 Saved WiFi SSID: ..." (if previously saved)
 
-   # 3. Connect via BLE app (nRF Connect recommended)
+   # 3. Configure via CDC Console
+   set wifi_ssid YourSSID
+   set wifi_password YourPassword
+   save                    # Persist to EEPROM
+   wifi connect            # Connect to WiFi
+   ip                      # Verify IP address
+   start_web               # Start web server
+
+   # 4. Access dashboard
+   # Navigate to IP shown by 'ip' command
+   # Test all controls including LED brightness slider
+
+   # 5. Test persistence
+   # Press RESET button or re-upload firmware
+   # Type: status          # Should show saved WiFi credentials
+   # Type: wifi connect    # Should connect using saved credentials
+   ```
+
+5. **Test Sequence (BLE Method - Traditional)**:
+   ```bash
+   # 1. Upload and monitor
+   pio run --target upload && pio run --target uploadfs && pio device monitor
+
+   # 2. Connect via BLE app (nRF Connect recommended)
    # Enable notifications on characteristic 6e400002-b5a3-f393-e0a9-e50e24dcca9e
 
-   # 4. Send credentials
+   # 3. Send credentials via BLE
    # Write: "YourSSID:YourPassword"
 
-   # 5. Monitor connection
+   # 4. Monitor connection
    # Should see: "✅ WiFi connected successfully!"
 
-   # 6. Start web server
+   # 5. Start web server via BLE
    # Write: "START_WEB"
 
-   # 7. Access dashboard
+   # 6. Access dashboard
    # Navigate to IP shown in serial monitor
    ```
 
@@ -304,10 +427,11 @@ When adding new BLE commands:
 #define FIRMWARE_VERSION "1.0.0"  // Edit this to update version
 
 // Default values (main.cpp)
-#define DEFAULT_FREQUENCY   10000  // 10 kHz
-#define DEFAULT_DUTY        0      // 0%
-#define DEFAULT_POLE_PAIRS  2
-#define DEFAULT_MAX_FREQ    100000 // 100 kHz
+#define DEFAULT_FREQUENCY      10000  // 10 kHz
+#define DEFAULT_DUTY           0      // 0%
+#define DEFAULT_POLE_PAIRS     2
+#define DEFAULT_MAX_FREQ       100000 // 100 kHz
+#define DEFAULT_LED_BRIGHTNESS 25     // RGB LED brightness (0-255)
 
 // Hardware limits
 #define PWM_CHANNEL         LEDC_CHANNEL_0
@@ -360,19 +484,26 @@ To update the version, edit the `FIRMWARE_VERSION` constant in `main.cpp`.
 
 ### Testing Considerations
 When making changes, verify:
-1. **BLE Provisioning**: Full flow from credentials to web server start
-2. **PWM Edge Cases**: Test 0%, 50%, and 100% duty cycles at various frequencies
-3. **RPM Measurement**: Verify calculation with known input frequency
-4. **Settings Persistence**: Save, reboot, verify auto-load
-5. **Web Interface**: All controls functional, API responses correct
-6. **Serial Output**: No error messages during normal operation
+1. **CDC Console Workflow**: Full flow without BLE - `set wifi_ssid` → `set wifi_password` → `save` → `wifi connect` → `start_web`
+2. **BLE Provisioning**: Full flow from credentials to web server start
+3. **BLE Commands**: Test all commands (IP, VER, LED:value) via nRF Connect
+4. **CDC Console Commands**: Test help, status, set commands, save/load/reset, ip, start_web
+5. **PWM Edge Cases**: Test 0%, 50%, and 100% duty cycles at various frequencies
+6. **RPM Measurement**: Verify calculation with known input frequency
+7. **Settings Persistence**: Save, reboot, verify auto-load (including WiFi credentials and LED brightness)
+8. **Web Interface**: All controls functional, API responses correct, LED brightness slider
+9. **Multi-Interface Consistency**: Change setting via one interface (Web/BLE/CDC), verify via others
+10. **WiFi Credential Persistence**: Save via CDC, reboot, connect via `wifi connect`
+11. **Serial Output**: No error messages during normal operation
 
 ### Known Limitations
 - WiFi is 2.4 GHz only (ESP32-S3 hardware limitation)
-- BLE notifications may truncate long strings (use "IP" command for full IP address)
+- BLE notifications may truncate long strings (use CDC `ip` command or BLE "IP" command for full address)
 - SPIFFS has limited space (~1.5 MB default) - keep web files minimal (expandable with 16MB Flash)
 - Maximum PWM frequency depends on desired resolution (trade-off)
 - RPM measurement requires 3.3V compatible tachometer signal
+- WiFi credentials stored in plaintext in EEPROM - suitable for development/testing, not production
+- System does not auto-connect to saved WiFi on boot - requires manual `wifi connect` or BLE provisioning
 - **ESP32-S3 Specific**:
   - First upload may require holding BOOT button to enter download mode
   - USB-CDC mode: Serial port may disconnect/reconnect after firmware upload

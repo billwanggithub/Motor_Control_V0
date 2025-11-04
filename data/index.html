@@ -796,7 +796,17 @@
                 <input type="text" id="configSubtitle" class="input-field" maxlength="50" placeholder="PWM & RPM Monitor" style="margin-bottom: 10px;">
                 
                 <label class="control-label" style="color: white;" data-i18n="ble-device-name">BLE Device Name:</label>
-                <input type="text" id="configBleDeviceName" class="input-field" maxlength="30" placeholder="ESP32-Motor-Control">
+                <input type="text" id="configBleDeviceName" class="input-field" maxlength="30" placeholder="ESP32-Motor-Control" style="margin-bottom: 10px;">
+
+                <label class="control-label" style="color: white;" data-i18n="led-brightness">RGB LED Brightness:</label>
+                <div style="display: flex; align-items: center; gap: 10px;">
+                    <input type="range" id="ledBrightnessSlider" min="0" max="255" value="25"
+                           style="flex: 1; cursor: pointer;" oninput="updateLEDBrightnessDisplay()">
+                    <span id="ledBrightnessValue" style="background: rgba(255,255,255,0.2); padding: 5px 15px; border-radius: 8px; min-width: 70px; text-align: center; font-weight: bold;">25/255</span>
+                </div>
+                <button onclick="setLEDBrightness()" class="preset-btn" style="background: #9b59b6; border: none; color: white; padding: 8px; margin-top: 5px; border-radius: 8px; cursor: pointer; font-weight: bold; width: 100%;" data-i18n="set-led-brightness">
+                    💡 Set LED Brightness
+                </button>
             </div>
             <div class="control-group">
                 <div style="display: flex; flex-direction: column; gap: 10px; height: 100%; justify-content: center;">
@@ -938,7 +948,13 @@
                 'error-loading': 'Error loading settings',
                 'error-config': 'Failed to save configuration!',
                 'error-load-config': 'Failed to load configuration!',
-                'error-pwm': 'Error updating PWM settings'
+                'error-pwm': 'Error updating PWM settings',
+
+                // LED Brightness
+                'led-brightness': 'RGB LED Brightness',
+                'set-led-brightness': 'Set LED Brightness',
+                'led-brightness-set': 'LED brightness set',
+                'error': 'Error'
             },
             'zh-CN': {
                 // Language selector
@@ -1000,7 +1016,13 @@
                 'error-loading': '加载设置时出错',
                 'error-config': '保存配置失败！',
                 'error-load-config': '加载配置失败！',
-                'error-pwm': '更新 PWM 设置时出错'
+                'error-pwm': '更新 PWM 设置时出错',
+
+                // LED Brightness
+                'led-brightness': 'RGB LED 亮度',
+                'set-led-brightness': '设置 LED 亮度',
+                'led-brightness-set': 'LED 亮度已设置',
+                'error': '错误'
             }
         };
         
@@ -1737,6 +1759,16 @@
                 // Update firmware version
                 elements.statusVersion.textContent = data.firmwareVersion || '---';
 
+                // Update LED brightness slider
+                if (data.ledBrightness !== undefined) {
+                    const slider = document.getElementById('ledBrightnessSlider');
+                    const display = document.getElementById('ledBrightnessValue');
+                    if (slider && display) {
+                        slider.value = data.ledBrightness;
+                        display.textContent = `${data.ledBrightness}/255`;
+                    }
+                }
+
             } catch (error) {
                 console.error('Error fetching status:', error);
             }
@@ -1749,7 +1781,7 @@
                     dutyStepSize: parseFloat(elements.dutyStepSelect.value),
                     freqStepSize: parseInt(elements.freqStepSelect.value)
                 };
-                
+
                 await fetch('/api/config', {
                     method: 'POST',
                     headers: {
@@ -1759,6 +1791,42 @@
                 });
             } catch (error) {
                 console.error('Error updating step sizes:', error);
+            }
+        }
+
+        // Update LED brightness display value
+        function updateLEDBrightnessDisplay() {
+            const slider = document.getElementById('ledBrightnessSlider');
+            const display = document.getElementById('ledBrightnessValue');
+            if (slider && display) {
+                display.textContent = `${slider.value}/255`;
+            }
+        }
+
+        // Set LED brightness via API
+        async function setLEDBrightness() {
+            try {
+                const slider = document.getElementById('ledBrightnessSlider');
+                const brightness = parseInt(slider.value);
+
+                const response = await fetch('/api/led-brightness', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                    },
+                    body: `brightness=${brightness}`
+                });
+
+                const data = await response.json();
+
+                if (data.success) {
+                    showToast(`💡 ${t('led-brightness-set') || 'LED brightness set'}: ${brightness}/255`, 'success');
+                } else {
+                    showToast(`❌ ${t('error') || 'Error'}: ${data.message}`, 'error');
+                }
+            } catch (error) {
+                console.error('Error setting LED brightness:', error);
+                showToast(`❌ ${t('error') || 'Error'}: ${error.message}`, 'error');
             }
         }
         

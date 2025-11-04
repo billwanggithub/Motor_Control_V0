@@ -42,6 +42,7 @@ const char* WIFI_PASSWORD = "0972156072";
 #define DEFAULT_DUTY        0     // %
 #define DEFAULT_POLE_PAIRS  2
 #define DEFAULT_MAX_FREQ    100000 // Hz
+#define DEFAULT_LED_BRIGHTNESS 25  // RGB LED 亮度 (0-255)
 
 // Structure for motor settings
 struct MotorSettings {
@@ -55,6 +56,9 @@ struct MotorSettings {
     float dutyStepSize = 1.0;      // Default duty step: 1%
     uint32_t freqStepSize = 10;    // Default frequency step: 10 Hz
     String language = "zh-CN";     // Default language: Simplified Chinese ("en" or "zh-CN")
+    uint8_t ledBrightness = DEFAULT_LED_BRIGHTNESS;  // RGB LED 亮度 (0-255)
+    String wifiSSID = "";          // WiFi SSID（保存的認證）
+    String wifiPassword = "";      // WiFi 密碼（保存的認證）
 };
 
 // Forward declarations
@@ -81,6 +85,13 @@ void setStatusLED(uint8_t r, uint8_t g, uint8_t b);
 void setStatusLEDOff();
 void setStatusLEDBlink(uint8_t r, uint8_t g, uint8_t b);
 void updateLEDBlink(unsigned long interval);
+void setLEDBrightness(uint8_t brightness);
+
+// CDC Console 命令處理
+void processConsoleCommand(String command);
+void printConsoleHelp();
+void printSystemSettings();
+void manualStartWebServer();
 
 // System States
 enum SystemState {
@@ -161,16 +172,20 @@ void setup() {
     // Initialize hardware
     // 初始化 RGB LED (WS2812)
     statusLED.begin();
-    statusLED.setBrightness(50);  // 設定亮度為 50/255
+    statusLED.setBrightness(DEFAULT_LED_BRIGHTNESS);  // 使用預設亮度初始化
     setStatusLEDOff();  // 初始化時關閉 LED
     Serial.println("✅ Hardware pins initialized (RGB LED ready)");
-    
+
     // Setup components
     Serial.println("Setting up preferences...");
     setupPreferences();
-    
+
     Serial.println("Loading settings...");
     loadSettings();
+
+    // 套用從 EEPROM 載入的 LED 亮度設定
+    statusLED.setBrightness(motorSettings.ledBrightness);
+    Serial.printf("✅ LED brightness set to %d/255\n", motorSettings.ledBrightness);
     
     Serial.println("Setting up PWM...");
     setupPWM();
@@ -189,25 +204,14 @@ void setup() {
 void loop() {
     unsigned long currentTime = millis();
     
-    // Check for serial commands for WiFi setup (temporary debug feature)
+    // CDC Console 命令處理
     if (Serial.available()) {
         String input = Serial.readStringUntil('\n');
         input.trim();
-        
-        if (input.startsWith("wifi:")) {
-            // Parse wifi:ssid:password format
-            int firstColon = input.indexOf(':', 5);
-            if (firstColon > 5) {
-                String ssid = input.substring(5, firstColon);
-                String password = input.substring(firstColon + 1);
-                
-                Serial.printf("🔧 Debug WiFi Setup: SSID='%s', Password='%s'\n", ssid.c_str(), password.c_str());
-                
-                // Force WiFi connection with these credentials
-                currentSystemState = SYSTEM_WIFI_CONNECTING;
-                connectToWiFi(ssid, password);
-                return;
-            }
+
+        // 處理主控台命令
+        if (input.length() > 0) {
+            processConsoleCommand(input);
         }
     }
     
@@ -412,6 +416,37 @@ void updateLEDBlink(unsigned long interval) {
             setStatusLEDOff();
         }
     }
+}
+
+// 設定 LED 亮度 (0-255)
+void setLEDBrightness(uint8_t brightness) {
+    if (brightness > 255) brightness = 255;  // 限制最大值
+    motorSettings.ledBrightness = brightness;
+    statusLED.setBrightness(brightness);
+    statusLED.show();  // 立即應用變更
+    Serial.printf("💡 LED brightness set to %d/255\n", brightness);
+}
+
+// 手動啟動 Web 伺服器（用於 CDC Console 測試）
+void manualStartWebServer() {
+    if (WiFi.status() != WL_CONNECTED) {
+        Serial.println("❌ Error: WiFi not connected. Cannot start web server.");
+        Serial.println("💡 Hint: Use 'wifi connect' or 'set wifi_ssid/wifi_password' first.");
+        return;
+    }
+
+    if (currentSystemState == SYSTEM_RUNNING) {
+        Serial.println("⚠️  Web server is already running.");
+        Serial.printf("🌐 Access at: http://%s\n", WiFi.localIP().toString().c_str());
+        return;
+    }
+
+    Serial.println("🌐 Starting web server manually...");
+    setupWebServer();
+    server.begin();
+    currentSystemState = SYSTEM_RUNNING;
+    Serial.println("✅ Web server started successfully!");
+    Serial.printf("🌐 Access dashboard at: http://%s\n", WiFi.localIP().toString().c_str());
 }
 
 // ==================== 硬體初始化函式 ====================
@@ -687,7 +722,7 @@ void setupWebServer() {
     server.on("/api/max-frequency", HTTP_POST, []() {
         server.sendHeader("Access-Control-Allow-Origin", "*");
         server.sendHeader("Content-Type", "application/json");
-        
+
         if (server.hasArg("maxFrequency")) {
             uint32_t maxFreq = server.arg("maxFrequency").toInt();
             if (maxFreq >= 1000 && maxFreq <= 500000) {
@@ -701,7 +736,50 @@ void setupWebServer() {
             server.send(400, "application/json", "{\"success\":false,\"message\":\"Missing maxFrequency parameter\"}");
         }
     });
-    
+
+    // API: Get LED Brightness (GET)
+    server.on("/api/led-brightness", HTTP_GET, []() {
+        Serial.println("💡 API request: GET /api/led-brightness");
+        server.sendHeader("Access-Control-Allow-Origin", "*");
+        server.sendHeader("Content-Type", "application/json");
+
+        JsonDocument doc;
+        doc["brightness"] = motorSettings.ledBrightness;
+        doc["success"] = true;
+
+        String response;
+        serializeJson(doc, response);
+        server.send(200, "application/json", response);
+    });
+
+    // API: Set LED Brightness (POST)
+    server.on("/api/led-brightness", HTTP_POST, []() {
+        Serial.println("💡 API request: POST /api/led-brightness");
+        server.sendHeader("Access-Control-Allow-Origin", "*");
+        server.sendHeader("Content-Type", "application/json");
+
+        if (server.hasArg("brightness")) {
+            uint8_t brightness = server.arg("brightness").toInt();
+            if (brightness >= 0 && brightness <= 255) {
+                setLEDBrightness(brightness);
+                Serial.printf("✅ LED brightness set to: %d/255\n", brightness);
+                server.send(200, "application/json", "{\"success\":true,\"message\":\"LED brightness updated\"}");
+            } else {
+                server.send(400, "application/json", "{\"success\":false,\"message\":\"Invalid brightness range (0-255)\"}");
+            }
+        } else {
+            server.send(400, "application/json", "{\"success\":false,\"message\":\"Missing brightness parameter\"}");
+        }
+    });
+
+    // API: LED Brightness OPTIONS (CORS preflight)
+    server.on("/api/led-brightness", HTTP_OPTIONS, []() {
+        server.sendHeader("Access-Control-Allow-Origin", "*");
+        server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+        server.sendHeader("Access-Control-Allow-Headers", "Content-Type");
+        server.send(200);
+    });
+
     // API: Configure custom strings (GET)
     server.on("/api/config", HTTP_GET, []() {
         server.sendHeader("Access-Control-Allow-Origin", "*");
@@ -1117,8 +1195,11 @@ void saveSettings() {
     preferences.putFloat("dutyStep", motorSettings.dutyStepSize);
     preferences.putUInt("freqStep", motorSettings.freqStepSize);
     preferences.putString("language", motorSettings.language);
-    
-    Serial.println("Settings saved to EEPROM");
+    preferences.putUChar("ledBright", motorSettings.ledBrightness);
+    preferences.putString("wifiSSID", motorSettings.wifiSSID);
+    preferences.putString("wifiPass", motorSettings.wifiPassword);
+
+    Serial.println("✅ Settings saved to EEPROM");
 }
 
 void loadSettings() {
@@ -1132,9 +1213,18 @@ void loadSettings() {
     motorSettings.dutyStepSize = preferences.getFloat("dutyStep", 1.0);
     motorSettings.freqStepSize = preferences.getUInt("freqStep", 10);
     motorSettings.language = preferences.getString("language", "zh-CN");  // Default to Chinese
-    
-    Serial.printf("✅ Settings loaded: Freq=%d, Duty=%.1f, Poles=%d, Language=%s\n",
-                  motorSettings.frequency, motorSettings.duty, motorSettings.polePairs, motorSettings.language.c_str());
+    motorSettings.ledBrightness = preferences.getUChar("ledBright", DEFAULT_LED_BRIGHTNESS);
+    motorSettings.wifiSSID = preferences.getString("wifiSSID", "");
+    motorSettings.wifiPassword = preferences.getString("wifiPass", "");
+
+    Serial.printf("✅ Settings loaded: Freq=%d, Duty=%.1f, Poles=%d, Language=%s, LED Brightness=%d\n",
+                  motorSettings.frequency, motorSettings.duty, motorSettings.polePairs,
+                  motorSettings.language.c_str(), motorSettings.ledBrightness);
+
+    // 顯示 WiFi 設定狀態（不顯示密碼）
+    if (motorSettings.wifiSSID.length() > 0) {
+        Serial.printf("📡 Saved WiFi SSID: %s\n", motorSettings.wifiSSID.c_str());
+    }
 }
 
 String getSystemUptime() {
@@ -1166,8 +1256,320 @@ String getSystemStatus() {
     doc["subtitle"] = motorSettings.subtitle;
     doc["bleDeviceName"] = motorSettings.bleDeviceName;
     doc["firmwareVersion"] = FIRMWARE_VERSION;  // Add firmware version
+    doc["ledBrightness"] = motorSettings.ledBrightness;  // Add LED brightness
 
     String output;
     serializeJson(doc, output);
     return output;
+}
+
+// ==================== CDC Console 命令處理函式 ====================
+
+// 顯示幫助訊息
+void printConsoleHelp() {
+    Serial.println("\n╔══════════════════════════════════════════════════════════════╗");
+    Serial.println("║         ESP32-S3 Motor Control - Console Commands           ║");
+    Serial.println("╚══════════════════════════════════════════════════════════════╝");
+    Serial.println("");
+    Serial.println("📋 Available Commands:");
+    Serial.println("  help                           - 顯示此幫助訊息");
+    Serial.println("  status | show                  - 顯示系統狀態和所有設定");
+    Serial.println("");
+    Serial.println("⚙️  Set Commands:");
+    Serial.println("  set pwm_freq <Hz>              - 設定 PWM 頻率 (10-500000)");
+    Serial.println("  set pwm_duty <%>               - 設定 PWM 占空比 (0-100)");
+    Serial.println("  set led_brightness <0-255>     - 設定 LED 亮度");
+    Serial.println("  set pole_pairs <1-12>          - 設定極對數");
+    Serial.println("  set max_freq <Hz>              - 設定最大頻率");
+    Serial.println("  set wifi_ssid <ssid>           - 設定 WiFi SSID");
+    Serial.println("  set wifi_password <password>   - 設定 WiFi 密碼");
+    Serial.println("");
+    Serial.println("💾 Settings Management:");
+    Serial.println("  save                           - 儲存設定到 EEPROM");
+    Serial.println("  load                           - 從 EEPROM 載入設定");
+    Serial.println("  reset                          - 重置所有設定為預設值");
+    Serial.println("");
+    Serial.println("🌐 Network:");
+    Serial.println("  wifi <ssid> <password>         - 設定 WiFi 並立即連線");
+    Serial.println("  wifi connect                   - 使用保存的認證連接 WiFi");
+    Serial.println("  ip                             - 顯示當前 IP 地址");
+    Serial.println("  start_web                      - 啟動 Web 伺服器");
+    Serial.println("");
+    Serial.println("══════════════════════════════════════════════════════════════\n");
+}
+
+// 顯示系統設定
+void printSystemSettings() {
+    Serial.println("\n╔══════════════════════════════════════════════════════════════╗");
+    Serial.println("║                    System Settings                           ║");
+    Serial.println("╚══════════════════════════════════════════════════════════════╝");
+    Serial.println("");
+
+    // PWM Settings
+    Serial.println("📊 PWM Settings:");
+    Serial.printf("  Frequency:        %10d Hz\n", motorSettings.frequency);
+    Serial.printf("  Duty Cycle:       %10.1f %%\n", motorSettings.duty);
+    Serial.println("");
+
+    // RPM Settings
+    Serial.println("🔄 RPM Measurement:");
+    Serial.printf("  Current RPM:      %10.0f\n", currentRPM);
+    Serial.printf("  Input Frequency:  %10.2f Hz\n", currentInputFrequency);
+    Serial.printf("  Pole Pairs:       %10d\n", motorSettings.polePairs);
+    Serial.printf("  Max Frequency:    %10d Hz\n", motorSettings.maxFrequency);
+    Serial.println("");
+
+    // LED Settings
+    Serial.println("💡 LED Settings:");
+    Serial.printf("  Brightness:       %10d / 255\n", motorSettings.ledBrightness);
+    Serial.println("");
+
+    // Network Status
+    Serial.println("🌐 Network Status:");
+    Serial.printf("  WiFi Connected:   %10s\n", (WiFi.status() == WL_CONNECTED) ? "Yes" : "No");
+    if (WiFi.status() == WL_CONNECTED) {
+        Serial.printf("  IP Address:       %s\n", WiFi.localIP().toString().c_str());
+    }
+    Serial.printf("  Saved WiFi SSID:  %s\n", motorSettings.wifiSSID.length() > 0 ? motorSettings.wifiSSID.c_str() : "(not set)");
+    Serial.printf("  WiFi Password:    %s\n", motorSettings.wifiPassword.length() > 0 ? "********" : "(not set)");
+    Serial.printf("  BLE Connected:    %10s\n", bleProvisioning.isDeviceConnected() ? "Yes" : "No");
+    Serial.println("");
+
+    // UI Settings
+    Serial.println("🎨 UI Configuration:");
+    Serial.printf("  Title:            %s\n", motorSettings.title.c_str());
+    Serial.printf("  Subtitle:         %s\n", motorSettings.subtitle.c_str());
+    Serial.printf("  BLE Device Name:  %s\n", motorSettings.bleDeviceName.c_str());
+    Serial.printf("  Language:         %s\n", motorSettings.language.c_str());
+    Serial.println("");
+
+    // System Info
+    Serial.println("💻 System Information:");
+    Serial.printf("  Firmware Version: %s\n", FIRMWARE_VERSION);
+    Serial.printf("  Uptime:           %s\n", getSystemUptime().c_str());
+    Serial.printf("  Free Heap:        %d bytes\n", ESP.getFreeHeap());
+    Serial.println("");
+    Serial.println("══════════════════════════════════════════════════════════════\n");
+}
+
+// 處理主控台命令
+void processConsoleCommand(String command) {
+    command.trim();
+    command.toLowerCase();
+
+    if (command.length() == 0) {
+        return;  // 忽略空命令
+    }
+
+    Serial.println(""); // 空行以便於閱讀
+
+    // Help command
+    if (command == "help") {
+        printConsoleHelp();
+        return;
+    }
+
+    // Status / Show command
+    if (command == "status" || command == "show") {
+        printSystemSettings();
+        return;
+    }
+
+    // Save command
+    if (command == "save") {
+        saveSettings();
+        Serial.println("✅ Settings saved to EEPROM successfully!");
+        return;
+    }
+
+    // Load command
+    if (command == "load") {
+        loadSettings();
+        setPWMFrequency(motorSettings.frequency);
+        setPWMDuty(motorSettings.duty);
+        setLEDBrightness(motorSettings.ledBrightness);
+        Serial.println("✅ Settings loaded from EEPROM successfully!");
+        return;
+    }
+
+    // Reset command
+    if (command == "reset") {
+        Serial.println("⚠️  Resetting all settings to default values...");
+        motorSettings.frequency = DEFAULT_FREQUENCY;
+        motorSettings.duty = DEFAULT_DUTY;
+        motorSettings.polePairs = DEFAULT_POLE_PAIRS;
+        motorSettings.maxFrequency = DEFAULT_MAX_FREQ;
+        motorSettings.ledBrightness = DEFAULT_LED_BRIGHTNESS;
+        motorSettings.title = "GMT Motor Control";
+        motorSettings.subtitle = "PWM Control & RPM Monitor";
+        motorSettings.bleDeviceName = "GMT_Motor_BLE";
+        motorSettings.dutyStepSize = 1.0;
+        motorSettings.freqStepSize = 10;
+        motorSettings.language = "zh-CN";
+
+        setPWMFrequency(motorSettings.frequency);
+        setPWMDuty(motorSettings.duty);
+        setLEDBrightness(motorSettings.ledBrightness);
+
+        Serial.println("✅ All settings reset to defaults!");
+        Serial.println("💡 Use 'save' command to persist these defaults to EEPROM");
+        return;
+    }
+
+    // Set commands
+    if (command.startsWith("set ")) {
+        String params = command.substring(4);
+        params.trim();
+
+        int spaceIndex = params.indexOf(' ');
+        if (spaceIndex > 0) {
+            String parameter = params.substring(0, spaceIndex);
+            String value = params.substring(spaceIndex + 1);
+            value.trim();
+
+            // Set PWM Frequency
+            if (parameter == "pwm_freq") {
+                uint32_t freq = value.toInt();
+                if (freq >= 10 && freq <= 500000) {
+                    setPWMFrequency(freq);
+                    Serial.printf("✅ PWM frequency set to: %d Hz\n", freq);
+                } else {
+                    Serial.println("❌ Error: Frequency must be between 10 and 500000 Hz");
+                }
+                return;
+            }
+
+            // Set PWM Duty
+            if (parameter == "pwm_duty") {
+                float duty = value.toFloat();
+                if (duty >= 0.0 && duty <= 100.0) {
+                    setPWMDuty(duty);
+                    Serial.printf("✅ PWM duty cycle set to: %.1f%%\n", duty);
+                } else {
+                    Serial.println("❌ Error: Duty cycle must be between 0 and 100%%");
+                }
+                return;
+            }
+
+            // Set LED Brightness
+            if (parameter == "led_brightness") {
+                int brightness = value.toInt();
+                if (brightness >= 0 && brightness <= 255) {
+                    setLEDBrightness((uint8_t)brightness);
+                    Serial.printf("✅ LED brightness set to: %d/255\n", brightness);
+                } else {
+                    Serial.println("❌ Error: Brightness must be between 0 and 255");
+                }
+                return;
+            }
+
+            // Set Pole Pairs
+            if (parameter == "pole_pairs") {
+                int polePairs = value.toInt();
+                if (polePairs >= 1 && polePairs <= 12) {
+                    motorSettings.polePairs = (uint8_t)polePairs;
+                    Serial.printf("✅ Pole pairs set to: %d\n", polePairs);
+                } else {
+                    Serial.println("❌ Error: Pole pairs must be between 1 and 12");
+                }
+                return;
+            }
+
+            // Set Max Frequency
+            if (parameter == "max_freq") {
+                uint32_t maxFreq = value.toInt();
+                if (maxFreq >= 1000 && maxFreq <= 500000) {
+                    motorSettings.maxFrequency = maxFreq;
+                    Serial.printf("✅ Max frequency set to: %d Hz\n", maxFreq);
+                } else {
+                    Serial.println("❌ Error: Max frequency must be between 1000 and 500000 Hz");
+                }
+                return;
+            }
+
+            // Set WiFi SSID
+            if (parameter == "wifi_ssid") {
+                motorSettings.wifiSSID = value;
+                Serial.printf("✅ WiFi SSID set to: %s\n", value.c_str());
+                Serial.println("💡 Use 'set wifi_password' to set the password, then 'save' to persist");
+                return;
+            }
+
+            // Set WiFi Password
+            if (parameter == "wifi_password") {
+                motorSettings.wifiPassword = value;
+                Serial.println("✅ WiFi password set successfully");
+                Serial.println("💡 Use 'save' to persist, then 'wifi connect' to connect");
+                return;
+            }
+
+            Serial.printf("❌ Error: Unknown parameter '%s'\n", parameter.c_str());
+            Serial.println("💡 Use 'help' to see available parameters");
+            return;
+        } else {
+            Serial.println("❌ Error: Invalid 'set' command format");
+            Serial.println("💡 Usage: set <parameter> <value>");
+            return;
+        }
+    }
+
+    // WiFi command
+    if (command.startsWith("wifi ")) {
+        String params = command.substring(5);
+        params.trim();
+
+        // Check for "wifi connect" subcommand
+        if (params == "connect") {
+            if (motorSettings.wifiSSID.length() == 0) {
+                Serial.println("❌ Error: No WiFi SSID saved");
+                Serial.println("💡 Use 'set wifi_ssid <ssid>' and 'set wifi_password <password>' first");
+                return;
+            }
+
+            Serial.printf("🌐 Connecting to saved WiFi: %s\n", motorSettings.wifiSSID.c_str());
+            currentSystemState = SYSTEM_WIFI_CONNECTING;
+            connectToWiFi(motorSettings.wifiSSID, motorSettings.wifiPassword);
+            return;
+        }
+
+        // Legacy format: wifi <ssid> <password>
+        int spaceIndex = params.indexOf(' ');
+        if (spaceIndex > 0) {
+            String ssid = params.substring(0, spaceIndex);
+            String password = params.substring(spaceIndex + 1);
+
+            Serial.printf("🌐 Connecting to WiFi: %s\n", ssid.c_str());
+            currentSystemState = SYSTEM_WIFI_CONNECTING;
+            connectToWiFi(ssid, password);
+            return;
+        } else {
+            Serial.println("❌ Error: Invalid WiFi command format");
+            Serial.println("💡 Usage: wifi <ssid> <password> OR wifi connect");
+            return;
+        }
+    }
+
+    // IP command - show current IP address
+    if (command == "ip") {
+        if (WiFi.status() == WL_CONNECTED) {
+            Serial.printf("📡 IP Address: %s\n", WiFi.localIP().toString().c_str());
+            Serial.printf("📡 Gateway:    %s\n", WiFi.gatewayIP().toString().c_str());
+            Serial.printf("📡 Subnet:     %s\n", WiFi.subnetMask().toString().c_str());
+            Serial.printf("📡 DNS:        %s\n", WiFi.dnsIP().toString().c_str());
+        } else {
+            Serial.println("❌ WiFi not connected");
+            Serial.println("💡 Use 'wifi connect' or 'wifi <ssid> <password>' to connect");
+        }
+        return;
+    }
+
+    // Start web server command
+    if (command == "start_web") {
+        manualStartWebServer();
+        return;
+    }
+
+    // Unknown command
+    Serial.printf("❌ Unknown command: '%s'\n", command.c_str());
+    Serial.println("💡 Type 'help' to see available commands");
 }

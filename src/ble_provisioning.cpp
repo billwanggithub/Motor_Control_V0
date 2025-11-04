@@ -1,6 +1,9 @@
 #include "ble_provisioning.h"
 #include <WiFi.h>
 
+// 外部函數聲明（定義於 main.cpp）
+extern void setLEDBrightness(uint8_t brightness);
+
 // Global instance
 BLEProvisioning bleProvisioning;
 
@@ -281,6 +284,23 @@ void BLEProvisioningCharacteristicCallbacks::onWrite(BLECharacteristic* pCharact
             pCharacteristic->setValue(std::string(response.c_str()));
             pCharacteristic->notify();
             Serial.printf("📡 Firmware version requested via BLE: %s\n", pProvisioning->getFirmwareVersion().c_str());
+        } else if (value.startsWith("LED:")) {
+            // Handle LED brightness command format: "LED:value" (0-255)
+            String brightnessStr = value.substring(4);  // 取得 "LED:" 之後的數值
+            int brightness = brightnessStr.toInt();
+
+            if (brightness >= 0 && brightness <= 255) {
+                setLEDBrightness((uint8_t)brightness);
+                String response = "LED_BRIGHTNESS:" + String(brightness);
+                pCharacteristic->setValue(std::string(response.c_str()));
+                pCharacteristic->notify();
+                Serial.printf("💡 LED brightness set via BLE: %d/255\n", brightness);
+            } else {
+                String response = "ERROR:Invalid brightness range (0-255)";
+                pCharacteristic->setValue(std::string(response.c_str()));
+                pCharacteristic->notify();
+                Serial.printf("❌ Invalid LED brightness value: %d\n", brightness);
+            }
         } else {
             // Parse WiFi credentials format: "ssid:password"
             int colonIndex = value.indexOf(':');
@@ -307,8 +327,8 @@ void BLEProvisioningCharacteristicCallbacks::onWrite(BLECharacteristic* pCharact
                 pProvisioning->updateState(BLE_CREDENTIALS_RECEIVED);
                 
             } else {
-                Serial.printf("❌ Invalid format. Use 'ssid:password', 'START_WEB', 'IP', or 'VER'\n");
-                String response = "ERROR:Use format 'ssid:password', 'START_WEB', 'IP', or 'VER'";
+                Serial.printf("❌ Invalid format. Use 'ssid:password', 'START_WEB', 'IP', 'VER', or 'LED:value'\n");
+                String response = "ERROR:Use format 'ssid:password', 'START_WEB', 'IP', 'VER', or 'LED:value'";
                 pCharacteristic->setValue(std::string(response.c_str()));
                 pCharacteristic->notify();
             }

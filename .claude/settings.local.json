@@ -10,7 +10,8 @@
       "WebFetch(domain:192.168.19.222)",
       "Bash(dir:*)",
       "Bash(rm:*)",
-      "Bash(del nul)"
+      "Bash(del nul)",
+      "Bash(if exist nul del nul)"
     ],
     "deny": [],
     "ask": []

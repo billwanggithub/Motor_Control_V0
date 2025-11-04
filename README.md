@@ -4,7 +4,7 @@
 
 本專案為 **ESP32-S3-DevKitC-1-N16R8** (16MB Flash + 8MB PSRAM) 實作的完整馬達控制系統，提供：
 
-- **PWM 馬達控制**：可變頻率 (10 Hz - 500 kHz) 與責任週期 (0-100%)，具自適應解析度
+- **✨ PWM 馬達控制**：使用 MCPWM 週邊實現可變頻率 (10 Hz - 500 kHz) 與責任週期 (0-100%)，**無毛刺頻率切換**（已通過示波器驗證）
 - **RPM 監控**：使用 MCPWM capture 週邊即時處理轉速計輸入，可設定極對數 (1-12)
 - **BLE WiFi 配置**：透過單一藍牙低功耗特徵值進行安全憑證設定
 - **Web 儀表板**：互動式 HTML5 控制介面，具即時更新與多語言支援
@@ -117,15 +117,17 @@ start_web               # 啟動 Web 伺服器
 ## 主要功能
 
 ### 1. PWM 馬達控制
+- **硬體外設**：ESP32-S3 **MCPWM (Motor Control PWM)** 週邊 - 專為馬達控制設計
 - **頻率範圍**：10 Hz - 500 kHz
-- **責任週期**：0-100%（0.1% 精度）
-- **自適應解析度**：
-  - ≤ 40 kHz：10-bit (1024 levels)
-  - 40-80 kHz：9-bit (512 levels)
-  - \> 80 kHz：8-bit (256 levels)
-- **特殊處理**：0% 與 100% 責任週期使用 GPIO 直接輸出，確保真正的全關/全開
-- **週期同步更新**：使用 LEDC fade service 確保 PWM 參數變更發生在週期邊界，避免訊號不連續和毛刺
-- **變更檢測**：自動跳過未變更的參數設定，避免不必要的硬體重新配置
+- **責任週期**：0-100%（0.01% 精度）
+- **解析度**：基於 MCPWM timer，提供 0.01% duty cycle 準確度
+- **✨ 無毛刺頻率切換**：
+  - 使用 `mcpwm_set_frequency()` API 動態調整頻率，無需重新初始化 timer
+  - 硬體自動在 PWM 週期邊界應用變更
+  - **已通過示波器驗證** - 頻率切換時波形完全連續，無 spike 或不連續現象
+- **週期同步更新**：MCPWM 硬體確保所有參數變更發生在週期邊界
+- **變更檢測**：智能檢測參數變化，自動跳過未變更的設定，避免不必要的硬體重新配置
+- **技術優勢**：相較於 LEDC（LED 控制外設），MCPWM 專為馬達控制設計，支援動態頻率調整而無硬體限制
 
 ### 2. RPM 測量
 - **硬體計數**：使用 ESP32-S3 MCPWM capture 週邊（CAP0）
@@ -265,35 +267,49 @@ start_web               # 啟動 Web 伺服器
 
 ### PWM 週期同步更新機制
 
-系統使用 ESP32-S3 的 LEDC fade service 來確保 PWM 參數變更發生在週期邊界：
+系統使用 ESP32-S3 的 **MCPWM 週邊**來實現無毛刺的 PWM 控制：
 
 ```cpp
-// 正確方式：使用 fade service 進行週期同步更新
-ledc_set_fade_with_time(PWM_MODE, PWM_CHANNEL, dutyValue, 0);  // fade_time=0 表示在下個週期立即更新
-ledc_fade_start(PWM_MODE, PWM_CHANNEL, LEDC_FADE_NO_WAIT);
+// MCPWM 頻率切換 - 動態調整，無需重新初始化
+mcpwm_set_frequency(PWM_MCPWM_UNIT, PWM_MCPWM_TIMER, frequency);
 
-// 錯誤方式：直接更新會造成週期中途變更和毛刺
-// ledc_set_duty(PWM_MODE, PWM_CHANNEL, dutyValue);
-// ledc_update_duty(PWM_MODE, PWM_CHANNEL);
+// MCPWM duty 切換 - 在週期邊界應用
+mcpwm_set_duty(PWM_MCPWM_UNIT, PWM_MCPWM_TIMER, MCPWM_OPR_A, duty);
+mcpwm_set_duty_type(PWM_MCPWM_UNIT, PWM_MCPWM_TIMER, MCPWM_OPR_A, MCPWM_DUTY_MODE_0);
 ```
 
-**為什麼重要**：
-- 直接使用 `ledc_update_duty()` 會在週期中途改變 PWM 輸出，造成波形不連續和毛刺
-- Fade service 確保變更在下一個 PWM 週期開始時才生效
+**為什麼使用 MCPWM 而非 LEDC**：
+
+| 特性 | LEDC | MCPWM |
+|------|------|-------|
+| **設計目的** | LED 亮度控制 | 馬達控制 |
+| **頻率改變** | 需重新初始化 timer | 動態調整，無需重新初始化 |
+| **週期邊界切換** | ❌ 硬體限制 | ✅ 原生支援 |
+| **毛刺** | ❌ 頻率切換時有毛刺 | ✅ 完全無毛刺 |
+
+**關鍵優勢**：
+- `mcpwm_set_frequency()` 直接修改硬體 timer 暫存器，無需停止 PWM
+- MCPWM 硬體自動在當前週期結束後才應用新設定
+- PWM 輸出持續運行，無中斷或毛刺
 - 最大更新延遲為一個 PWM 週期（例如 10kHz 時為 0.1ms）
+- **已通過示波器驗證** - 頻率從 2kHz 切換至 1kHz 時波形完全連續
 
 ### 變更檢測機制
 
-系統實現智能變更檢測，避免不必要的硬體重新配置：
+系統實現智能變更檢測，避免不必要的硬體操作：
 
 ```cpp
-// 若數值未變更則跳過
-if (frequency == motorSettings.frequency) {
-    return;  // 避免不必要的計時器重新配置
+// 保存舊值，比較後再更新
+uint32_t oldFrequency = motorSettings.frequency;
+if (frequency == oldFrequency) {
+    return;  // 跳過未變更的值
 }
+motorSettings.frequency = frequency;  // 確認變更後才更新
 ```
 
-這對於 Web 介面控制特別重要，因為介面每次更新都會傳送所有參數。若沒有變更檢測，`setPWMFrequency()` 即使頻率未變也會重新配置 LEDC 計時器，在僅調整佔空比時造成嚴重毛刺。
+**重要**：比較必須在賦值**之前**進行，否則會永遠跳過更新。
+
+這對於 Web 介面控制特別重要，因為介面每次更新都會傳送所有參數。變更檢測避免了不必要的硬體操作，提升效能。
 
 ### BLE 與 WiFi 共存
 
@@ -304,26 +320,36 @@ if (frequency == motorSettings.frequency) {
 
 ### 中斷服務常式（ISR）設計
 
-系統使用多個硬體週邊的 ISR：
-- **MCPWM Capture ISR**：處理 RPM 上升緣捕獲事件
-- **LEDC Fade ISR**：處理 PWM 週期同步更新
+系統使用硬體週邊的 ISR：
+- **MCPWM Capture ISR**：處理 RPM 測量的上升緣捕獲事件（GPIO 11）
+- **MCPWM PWM 生成**：硬體自動處理 PWM 輸出，無需 ISR（GPIO 10）
 - 所有 ISR 都配置為共享中斷旗標，避免與 BLE/WiFi 衝突
+
+**資源分配**：
+- MCPWM_UNIT_0：RPM capture（tachometer input）
+- MCPWM_UNIT_1：PWM generation（motor control output）
 
 ### 檔案系統結構
 
 ```
 FW/
 ├── src/
-│   ├── main.cpp              # 主應用程式邏輯、狀態機、PWM、RPM、Web 伺服器
-│   └── ble_provisioning.cpp  # BLE 配置實現
+│   ├── main.cpp                      # 主應用程式邏輯、狀態機、MCPWM PWM/RPM、Web 伺服器
+│   ├── main.cpp.ledc_backup          # LEDC 版本備份（有毛刺問題，已棄用）
+│   └── ble_provisioning.cpp          # BLE 配置實現
 ├── include/
-│   └── ble_provisioning.h    # BLE 配置標頭檔
+│   └── ble_provisioning.h            # BLE 配置標頭檔
 ├── data/
-│   └── index.html            # Web 儀表板介面（上傳至 SPIFFS）
-├── platformio.ini            # 建置配置
-├── CLAUDE.md                 # 開發指南（給 Claude Code 使用）
-└── README.md                 # 使用者文件（本檔案）
+│   └── index.html                    # Web 儀表板介面（上傳至 SPIFFS）
+├── platformio.ini                    # 建置配置
+├── CLAUDE.md                         # 開發指南（給 Claude Code 使用）
+├── PWM_FREQUENCY_CHANGE_FIX.md       # PWM 毛刺修復技術文檔（MCPWM 解決方案）
+├── TODO_MEMO.md                      # 開發記錄與問題追蹤
+└── README.md                         # 使用者文件（本檔案）
 ```
+
+**技術文檔**：
+- `PWM_FREQUENCY_CHANGE_FIX.md` - 詳細記錄 PWM 毛刺問題的解決過程，包含 LEDC vs MCPWM 比較、測試結果與實作細節
 
 ### ESP32-S3 特定功能
 
@@ -366,13 +392,16 @@ FW/
 
 ## 效能規格
 
-- **PWM 解析度**：10-bit（頻率自適應）
+- **PWM 外設**：MCPWM (Motor Control PWM) - 專為馬達控制設計
+- **PWM 解析度**：0.01% duty cycle 準確度（MCPWM timer-based）
 - **PWM 範圍**：10 Hz - 500 kHz
+- **PWM 頻率切換**：✨ **無毛刺** - 已通過示波器驗證
+- **RPM 外設**：MCPWM Capture（CAP0）
 - **RPM 解析度**：12.5ns（80 MHz 硬體計時器）
 - **RPM 範圍**：0-999,999 RPM
 - **Web 更新速率**：1 Hz 即時輪詢
-- **記憶體使用**：~67KB RAM (20.5%)
-- **Flash 使用**：~1.4 MB（16MB 總容量）
+- **記憶體使用**：~67KB RAM (20.3%)
+- **Flash 使用**：~1.44 MB（16MB 總容量）
 - **WiFi**：802.11 b/g/n（僅 2.4 GHz）
 - **BLE 範圍**：標準 Class 2（約 10 公尺）
 
@@ -402,7 +431,9 @@ FW/
 - **Control Characteristic**: `6e400002-b5a3-f393-e0a9-e50e24dcca9e`
 
 ### 開發資源
-- 完整 API 文件請參閱專案中的 `CLAUDE.md`
+- **CLAUDE.md** - 完整開發指南與 API 文件（給 Claude Code 使用）
+- **PWM_FREQUENCY_CHANGE_FIX.md** - PWM 毛刺問題解決方案技術文檔（MCPWM 實作詳解）
+- **TODO_MEMO.md** - 開發記錄、問題追蹤與解決方案歷程
 - 硬體原理圖與詳細規格請參閱 ESP32-S3-DevKitC-1 官方文件
 - 序列監控器除錯輸出提供完整系統狀態資訊
 

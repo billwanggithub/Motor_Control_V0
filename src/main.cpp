@@ -25,12 +25,12 @@ const char* WIFI_PASSWORD = "0972156072";
 #define STATUS_LED_PIN      48    // Built-in RGB LED (WS2812) on ESP32-S3-DevKitC-1
 #define PULSE_OUTPUT_PIN    12    // Pulse output when PWM frequency/duty changes
 
-// PWM Configuration
-#define PWM_CHANNEL         LEDC_CHANNEL_0
-#define PWM_TIMER           LEDC_TIMER_0
-#define PWM_MODE            LEDC_LOW_SPEED_MODE
-#define PWM_RESOLUTION      LEDC_TIMER_10_BIT
-#define PWM_MAX_DUTY        1023  // 2^10 - 1
+// PWM Configuration - Using MCPWM for smooth frequency switching
+#define PWM_MCPWM_UNIT      MCPWM_UNIT_1       // Use UNIT_1 (UNIT_0 for RPM capture)
+#define PWM_MCPWM_TIMER     MCPWM_TIMER_0
+#define PWM_MCPWM_GEN       MCPWM0A
+#define PWM_BASE_CLK        80000000UL         // 80MHz APB clock
+#define PWM_MAX_RESOLUTION  10000              // MCPWM resolution (10000 = 0.01% accuracy)
 
 // RPM Measurement Configuration using MCPWM Capture
 #define RPM_UPDATE_INTERVAL 100   // milliseconds
@@ -113,6 +113,12 @@ enum SystemState {
 MotorSettings motorSettings;
 WebServer server(80);
 Preferences preferences;
+
+// MCPWM PWM生成相關變數
+static uint32_t currentPWMPeriod = 0;     // 當前PWM週期(timer ticks)
+static uint32_t currentPWMCompare = 0;    // 當前PWM比較值(duty)
+static float lastDutyState = -1.0;        // 追蹤上次 duty 狀態（-1=未初始化）
+static bool mcpwmInitialized = false;     // MCPWM是否已初始化
 
 // MCPWM Capture 相關變數
 volatile uint32_t lastCaptureValue = 0;
@@ -501,41 +507,36 @@ void setupPreferences() {
 }
 
 void setupPWM() {
-    // Configure LEDC timer
-    ledc_timer_config_t timer_conf = {
-        .speed_mode = PWM_MODE,
-        .duty_resolution = PWM_RESOLUTION,
-        .timer_num = PWM_TIMER,
-        .freq_hz = motorSettings.frequency,
-        .clk_cfg = LEDC_AUTO_CLK
-    };
-    ledc_timer_config(&timer_conf);
-    
-    // Configure LEDC channel
-    ledc_channel_config_t channel_conf = {
-        .gpio_num = PWM_OUTPUT_PIN,
-        .speed_mode = PWM_MODE,
-        .channel = PWM_CHANNEL,
-        .timer_sel = PWM_TIMER,
-        .duty = 0,
-        .hpoint = 0
-    };
-    ledc_channel_config(&channel_conf);
+    Serial.println("Initializing MCPWM for PWM generation...");
 
-    // 初始化 LEDC fade service（用於週期同步更新，使用共享中斷避免衝突）
-    esp_err_t fade_install_result = ledc_fade_func_install(ESP_INTR_FLAG_SHARED | ESP_INTR_FLAG_LOWMED);
-    if (fade_install_result == ESP_OK) {
-        Serial.println("✅ LEDC fade service initialized (cycle-synchronized updates)");
+    // 配置GPIO為MCPWM輸出
+    mcpwm_gpio_init(PWM_MCPWM_UNIT, PWM_MCPWM_GEN, PWM_OUTPUT_PIN);
+    Serial.printf("✅ MCPWM GPIO配置完成 (GPIO %d -> MCPWM%dA)\n", PWM_OUTPUT_PIN, PWM_MCPWM_TIMER);
+
+    // 配置MCPWM基本參數
+    mcpwm_config_t pwm_config = {
+        .frequency = motorSettings.frequency,    // PWM frequency
+        .cmpr_a = 0,                              // Initial duty 0%
+        .cmpr_b = 0,                              // Not used
+        .duty_mode = MCPWM_DUTY_MODE_0,          // Active high
+        .counter_mode = MCPWM_UP_COUNTER,        // Up counter mode
+    };
+
+    esp_err_t result = mcpwm_init(PWM_MCPWM_UNIT, PWM_MCPWM_TIMER, &pwm_config);
+    if (result == ESP_OK) {
+        mcpwmInitialized = true;
+        Serial.println("✅ MCPWM initialized successfully");
     } else {
-        Serial.printf("⚠️ LEDC fade service install failed: %s (will use direct update instead)\n",
-                     esp_err_to_name(fade_install_result));
+        Serial.printf("❌ MCPWM initialization failed: %s\n", esp_err_to_name(result));
+        return;
     }
 
-    // Set initial PWM values
-    setPWMFrequency(motorSettings.frequency);
-    setPWMDuty(motorSettings.duty);
+    // 設定初始值 - 直接調用 MCPWM API，避免 change detection 跳過初始化
+    mcpwm_set_frequency(PWM_MCPWM_UNIT, PWM_MCPWM_TIMER, motorSettings.frequency);
+    mcpwm_set_duty(PWM_MCPWM_UNIT, PWM_MCPWM_TIMER, MCPWM_OPR_A, motorSettings.duty);
+    mcpwm_set_duty_type(PWM_MCPWM_UNIT, PWM_MCPWM_TIMER, MCPWM_OPR_A, MCPWM_DUTY_MODE_0);
 
-    Serial.printf("✅ PWM initialized: Freq=%d Hz, Duty=%.1f%%\n",
+    Serial.printf("✅ PWM initialized: Freq=%d Hz, Duty=%.1f%% (using MCPWM)\n",
                   motorSettings.frequency, motorSettings.duty);
 }
 
@@ -1085,104 +1086,38 @@ void setupWebServer() {
     webServerStarted = true;
 }
 
-// 共享的 PWM 狀態追蹤（避免不必要的 channel 重新配置）
-static ledc_timer_bit_t currentResolution = LEDC_TIMER_10_BIT;
-static float lastDutyState = -1.0;  // 追蹤上次 duty 狀態（-1=未初始化）
-static bool channelInitialized = false;
-
 void setPWMFrequency(uint32_t frequency) {
     if (frequency < 10) frequency = 10;
     if (frequency > 500000) frequency = 500000;
 
-    // 🔑 關鍵優化:如果頻率沒有改變,直接返回,避免不必要的硬體重新配置
-    if (frequency == motorSettings.frequency) {
-        Serial.printf("⏭️  PWM frequency unchanged (%d Hz), skipping reconfiguration\n", frequency);
+    // 檢查MCPWM是否已初始化
+    if (!mcpwmInitialized) {
+        Serial.println("❌ MCPWM not initialized!");
+        return;
+    }
+
+    // 🔑 關鍵優化:如果頻率沒有改變,直接返回
+    uint32_t oldFrequency = motorSettings.frequency;
+    if (frequency == oldFrequency) {
+        Serial.printf("⏭️  PWM frequency unchanged (%d Hz), skipping update\n", frequency);
         return;
     }
 
     motorSettings.frequency = frequency;
+    float currentDutyPercent = motorSettings.duty;
 
-    // 根據頻率選擇自適應解析度
-    ledc_timer_bit_t resolution;
-    uint32_t maxDuty;
+    // 🔑 使用MCPWM動態改變頻率 - 這是關鍵!不需要重新初始化
+    esp_err_t result = mcpwm_set_frequency(PWM_MCPWM_UNIT, PWM_MCPWM_TIMER, frequency);
 
-    if (frequency > 80000) {
-        resolution = LEDC_TIMER_8_BIT;  // 8-bit for > 80kHz
-        maxDuty = (1 << 8) - 1;  // 255
-    } else if (frequency > 40000) {
-        resolution = LEDC_TIMER_9_BIT;  // 9-bit for > 40kHz
-        maxDuty = (1 << 9) - 1;  // 511
+    if (result == ESP_OK) {
+        Serial.printf("✅ PWM frequency set to: %d Hz (duty: %.1f%%, using MCPWM)\n",
+                      frequency, currentDutyPercent);
+
+        // 發送脈衝信號通知頻率已改變
+        sendPulseOutput();
     } else {
-        resolution = LEDC_TIMER_10_BIT; // 10-bit for <= 40kHz
-        maxDuty = (1 << 10) - 1; // 1023
+        Serial.printf("❌ Failed to set PWM frequency: %s\n", esp_err_to_name(result));
     }
-
-    bool resolutionChanged = (resolution != currentResolution);
-    currentResolution = resolution;
-
-    // 簡化方法:直接重新配置 timer(不停止 PWM)
-    ledc_timer_config_t timer_config = {
-        .speed_mode = PWM_MODE,
-        .duty_resolution = resolution,
-        .timer_num = PWM_TIMER,
-        .freq_hz = frequency,
-        .clk_cfg = LEDC_AUTO_CLK
-    };
-
-    esp_err_t result = ledc_timer_config(&timer_config);
-    if (result != ESP_OK) {
-        Serial.printf("⚠️  LEDC timer config failed: %s, trying lower resolution\n", esp_err_to_name(result));
-        // 降級回退:嘗試更低解析度
-        if (resolution > LEDC_TIMER_8_BIT) {
-            timer_config.duty_resolution = LEDC_TIMER_8_BIT;
-            maxDuty = (1 << 8) - 1;
-            result = ledc_timer_config(&timer_config);
-            resolution = LEDC_TIMER_8_BIT;
-            currentResolution = resolution;
-            resolutionChanged = true;
-            Serial.printf("🔄 Fallback to 8-bit resolution\n");
-        }
-        if (result != ESP_OK && resolution > LEDC_TIMER_7_BIT) {
-            timer_config.duty_resolution = LEDC_TIMER_7_BIT;
-            maxDuty = (1 << 7) - 1;
-            result = ledc_timer_config(&timer_config);
-            resolution = LEDC_TIMER_7_BIT;
-            currentResolution = resolution;
-            resolutionChanged = true;
-            Serial.printf("🔄 Fallback to 7-bit resolution\n");
-        }
-        if (result != ESP_OK) {
-            Serial.printf("❌ LEDC timer config failed: %s\n", esp_err_to_name(result));
-            return;
-        }
-    }
-
-    // 如果解析度改變或 channel 未初始化,需要重新綁定 channel
-    if (resolutionChanged || !channelInitialized) {
-        ledc_channel_config_t channel_conf = {
-            .gpio_num = PWM_OUTPUT_PIN,
-            .speed_mode = PWM_MODE,
-            .channel = PWM_CHANNEL,
-            .timer_sel = PWM_TIMER,
-            .duty = 0,
-            .hpoint = 0
-        };
-        ledc_channel_config(&channel_conf);
-        channelInitialized = true;
-    }
-
-    // 使用 fade service 設定當前 duty(週期同步更新)
-    uint32_t dutyValue = (uint32_t)(motorSettings.duty * maxDuty / 100.0);
-    ledc_set_fade_with_time(PWM_MODE, PWM_CHANNEL, dutyValue, 0);  // fade_time=0 = 下一個週期立即切換
-    ledc_fade_start(PWM_MODE, PWM_CHANNEL, LEDC_FADE_NO_WAIT);
-
-    lastDutyState = motorSettings.duty;
-
-    Serial.printf("✅ PWM frequency set to: %d Hz (resolution: %d-bit, duty: %.1f%%)\n",
-                  frequency, resolution, motorSettings.duty);
-
-    // 發送脈衝信號通知頻率已改變
-    sendPulseOutput();
 }
 
 void setPWMDuty(float duty) {
@@ -1190,44 +1125,37 @@ void setPWMDuty(float duty) {
     if (duty < 0.0) duty = 0.0;
     if (duty > 100.0) duty = 100.0;
 
-    // 🔑 關鍵優化:如果 duty 沒有改變,直接返回,避免不必要的硬體操作
-    if (duty == motorSettings.duty) {
+    // 檢查MCPWM是否已初始化
+    if (!mcpwmInitialized) {
+        Serial.println("❌ MCPWM not initialized!");
+        return;
+    }
+
+    // 🔑 關鍵優化:如果 duty 沒有改變,直接返回
+    float oldDuty = motorSettings.duty;
+    if (duty == oldDuty) {
         Serial.printf("⏭️  PWM duty unchanged (%.1f%%), skipping update\n", duty);
         return;
     }
 
     motorSettings.duty = duty;
 
-    // 根據當前解析度計算 duty 值
-    uint32_t maxDuty = (1 << currentResolution) - 1;
-    uint32_t dutyValue = (uint32_t)(duty * maxDuty / 100.0);
+    // 🔑 使用MCPWM動態改變duty - 無需重新初始化
+    esp_err_t result = mcpwm_set_duty(PWM_MCPWM_UNIT, PWM_MCPWM_TIMER, MCPWM_OPR_A, duty);
 
-    // 確保 channel 已初始化
-    if (!channelInitialized) {
-        ledc_channel_config_t channel_conf = {
-            .gpio_num = PWM_OUTPUT_PIN,
-            .speed_mode = PWM_MODE,
-            .channel = PWM_CHANNEL,
-            .timer_sel = PWM_TIMER,
-            .duty = 0,
-            .hpoint = 0
-        };
-        ledc_channel_config(&channel_conf);
-        channelInitialized = true;
+    if (result == ESP_OK) {
+        // 立即應用duty變更(MCPWM會在下一個週期邊界應用)
+        mcpwm_set_duty_type(PWM_MCPWM_UNIT, PWM_MCPWM_TIMER, MCPWM_OPR_A, MCPWM_DUTY_MODE_0);
+
+        lastDutyState = duty;
+
+        Serial.printf("✅ PWM duty set to: %.1f%% (using MCPWM)\n", duty);
+
+        // 發送脈衝信號通知占空比已改變
+        sendPulseOutput();
+    } else {
+        Serial.printf("❌ Failed to set PWM duty: %s\n", esp_err_to_name(result));
     }
-
-    // 使用 fade service 實現週期同步的 duty 更新
-    // fade_time=0 表示在下一個 PWM 週期立即切換（週期同步，無毛刺）
-    ledc_set_fade_with_time(PWM_MODE, PWM_CHANNEL, dutyValue, 0);
-    ledc_fade_start(PWM_MODE, PWM_CHANNEL, LEDC_FADE_NO_WAIT);
-
-    lastDutyState = duty;
-
-    Serial.printf("✅ PWM duty set to: %.1f%% (value: %d/%d, cycle-synchronized)\n",
-                  duty, dutyValue, maxDuty);
-
-    // 發送脈衝信號通知占空比已改變
-    sendPulseOutput();
 }
 
 void updateRPM() {

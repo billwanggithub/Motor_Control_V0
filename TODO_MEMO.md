@@ -16,13 +16,63 @@
 
 [] When the auto wifi connect and start web server is not correct, try to set ESP32 at AP mode to let user to connect from direct wifi.
 
-[] add a GPIO pin to send a pulse when changing pwm frequency or duty
+[X] add a GPIO pin to send a pulse when changing pwm frequency or duty
+
+[X] frequency change from web is still not smooth. -- SOLVED by switching to MCPWM
+
+[X] PWM頻率或占空比改變時,在目前的PWM cycle不要變duty or frequcny, 在下一個PWM cycle時, 再一起改變 duty and frequency.也就是說,不管改變的是 duty or frequency, duty 和 frequency 要一起在下一個PWM cycle再一起改變.這樣才能避免glitch and不連續現象. -- SOLVED by MCPWM peripheral
 
 ---
 
 # MEMO - 重要問題記錄
 
-## 2025-11-04: PWM 毛刺問題完全解決
+## 2025-11-04 (最新): PWM 毛刺問題完全解決 - MCPWM 方案 ✅
+
+### 最終解決方案
+經過多次嘗試，最終使用 **MCPWM 外設**完美解決了 PWM 頻率切換時的毛刺問題。
+
+### 技術路線演進
+1. **LEDC + Fade Service** ❌ - 仍有毛刺
+2. **LEDC + Timer Pause/Resume** ❌ - 仍有毛刺，有硬體限制
+3. **MCPWM 動態頻率切換** ✅ - **完全無毛刺！**
+
+### 核心技術
+- **外設**: MCPWM_UNIT_1 (UNIT_0 用於 RPM capture)
+- **關鍵 API**: `mcpwm_set_frequency()` - 動態調整頻率，無需重新初始化
+- **優勢**: MCPWM 專為馬達控制設計，原生支援週期邊界同步更新
+
+### 實作要點
+1. **硬體配置** (main.cpp:28-33):
+   ```cpp
+   #define PWM_MCPWM_UNIT      MCPWM_UNIT_1
+   #define PWM_MCPWM_TIMER     MCPWM_TIMER_0
+   #define PWM_MCPWM_GEN       MCPWM0A
+   ```
+
+2. **頻率切換** (main.cpp:1089-1121):
+   ```cpp
+   mcpwm_set_frequency(PWM_MCPWM_UNIT, PWM_MCPWM_TIMER, frequency);
+   // 硬體自動在週期邊界應用變更
+   ```
+
+3. **變更檢測優化**:
+   - 避免重複設定相同值
+   - 比較必須在賦值**前**進行
+
+### 測試結果
+- ✅ CDC Console: 無毛刺
+- ✅ Web 介面: 無毛刺
+- ✅ 示波器驗證: 波形完全連續
+- ✅ 用戶確認: "good, there are no glitches"
+
+### 相關文件
+- `PWM_FREQUENCY_CHANGE_FIX.md` - 完整技術文檔
+- `src/main.cpp.ledc_backup` - LEDC 版本備份
+- `src/main.cpp` - MCPWM 版本 (當前)
+
+---
+
+## 2025-11-04 (早期): PWM 毛刺問題完全解決 - LEDC 方案 (已廢棄)
 
 ### 問題描述
 PWM 頻率或占空比改變時出現嚴重毛刺和不連續現象,特別是從 Web 介面控制時更為明顯。CDC Console 控制則無此問題。

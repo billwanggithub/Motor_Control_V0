@@ -76,17 +76,18 @@ The system operates through distinct states managed in `main.cpp`:
 - **Persistent Operation**: BLE remains active after WiFi connection for future commands
 
 #### 2. PWM Generation (`main.cpp` - `setPWMFrequency()` and `setPWMDuty()`)
-- **Hardware**: ESP32-S3 LEDC peripheral on **GPIO 10**
-- **Adaptive Resolution**:
-  - 10-bit (1024 levels) for frequencies ≤ 40 kHz
-  - 9-bit (512 levels) for 40-80 kHz
-  - 8-bit (256 levels) for > 80 kHz
+- **Hardware**: ESP32-S3 **MCPWM peripheral (UNIT_1)** on **GPIO 10**
+- **CRITICAL**: Uses MCPWM instead of LEDC for glitch-free frequency switching
+- **Frequency Range**: 10 Hz - 500 kHz
+- **Resolution**: 0.01% duty cycle accuracy (MCPWM timer-based)
 - **Cycle-Synchronized Updates** (CRITICAL for signal continuity):
-  - Uses LEDC fade service with `fade_time=0` for cycle-boundary updates
+  - Uses `mcpwm_set_frequency()` for dynamic frequency changes without timer reinitialization
+  - Uses `mcpwm_set_duty()` + `mcpwm_set_duty_type()` for duty changes
   - PWM changes occur only at the start of next PWM cycle (no mid-cycle glitches)
   - Maximum update latency: one PWM period (e.g., 0.1ms at 10kHz)
-  - Fade service initialized in `setupPWM()` with shared interrupt flags to avoid conflicts with BLE/WiFi/MCPWM
-- **Frequency-adaptive fallback**: Automatically reduces resolution if timer config fails
+  - **NO GLITCHES** - Verified with oscilloscope
+- **Change Detection**: Skips redundant hardware updates if value unchanged (performance optimization)
+- **Legacy**: LEDC version backed up to `src/main.cpp.ledc_backup` (had glitches during frequency changes)
 
 #### 3. RPM Measurement (`main.cpp` - `setupRPMCounter()` and `updateRPM()`)
 - **Hardware**: ESP32-S3 **MCPWM capture peripheral** (CAP0) on **GPIO 11**
@@ -158,34 +159,37 @@ FW/
 ### Critical Implementation Details
 
 #### ⚠️ PWM Cycle-Synchronized Updates (ALWAYS Use)
-**All PWM duty and frequency changes MUST use the LEDC fade mechanism** to ensure updates occur at cycle boundaries:
+**All PWM duty and frequency changes MUST use the MCPWM API** to ensure updates occur at cycle boundaries:
 ```cpp
-// CORRECT: Use fade service for cycle-synchronized update
-ledc_set_fade_with_time(PWM_MODE, PWM_CHANNEL, dutyValue, 0);  // fade_time=0 = immediate at next cycle
-ledc_fade_start(PWM_MODE, PWM_CHANNEL, LEDC_FADE_NO_WAIT);
+// CORRECT: Use MCPWM API for cycle-synchronized updates
+mcpwm_set_frequency(PWM_MCPWM_UNIT, PWM_MCPWM_TIMER, frequency);  // Dynamic frequency change
+mcpwm_set_duty(PWM_MCPWM_UNIT, PWM_MCPWM_TIMER, MCPWM_OPR_A, duty);  // Duty change
+mcpwm_set_duty_type(PWM_MCPWM_UNIT, PWM_MCPWM_TIMER, MCPWM_OPR_A, MCPWM_DUTY_MODE_0);  // Apply
 
-// WRONG: Direct update causes mid-cycle changes and glitches
-ledc_set_duty(PWM_MODE, PWM_CHANNEL, dutyValue);
-ledc_update_duty(PWM_MODE, PWM_CHANNEL);
+// DEPRECATED: LEDC version (backed up to main.cpp.ledc_backup)
+// Had glitches during frequency changes due to timer reinitialization requirement
 ```
 
-**Why this matters**: Direct duty updates with `ledc_update_duty()` can change the PWM output in the middle of a cycle, causing:
-- Waveform discontinuities and glitches
-- Incorrect pulse widths in the transition cycle
-- Potential issues with motor drivers or other sensitive loads
-
-The fade service with `fade_time=0` ensures the change happens cleanly at the start of the next PWM period.
+**Why MCPWM instead of LEDC**:
+- ✅ **MCPWM**: Motor control peripheral, supports dynamic frequency changes without timer reinitialization
+- ✅ **Glitch-free**: Hardware applies changes at cycle boundaries automatically
+- ✅ **No interruption**: PWM output continues during frequency/duty changes
+- ❌ **LEDC**: LED control peripheral, requires full timer reinitialization for frequency changes, causing glitches
 
 **CRITICAL: Change Detection Required** (Added 2025-11-04)
-To prevent unnecessary hardware reconfiguration (which causes glitches), both `setPWMFrequency()` and `setPWMDuty()` implement change detection:
+To prevent unnecessary hardware reconfiguration (performance optimization), both `setPWMFrequency()` and `setPWMDuty()` implement change detection:
 ```cpp
-// Skip if value hasn't changed
-if (frequency == motorSettings.frequency) {
-    return;  // Avoid unnecessary timer reconfiguration
+// Save old value BEFORE comparison
+uint32_t oldFrequency = motorSettings.frequency;
+if (frequency == oldFrequency) {
+    return;  // Skip if unchanged
 }
+motorSettings.frequency = frequency;  // Update after check
 ```
 
-This is especially important for Web interface control, which sends all parameters on every update. Without change detection, `setPWMFrequency()` would reconfigure the LEDC timer even when frequency hasn't changed, causing severe glitches during duty-only adjustments.
+**Key Point**: Comparison must happen **BEFORE** updating `motorSettings`, otherwise it will always skip the update.
+
+This is especially important for Web interface control, which sends all parameters on every update. Without change detection, unnecessary hardware updates would waste CPU cycles.
 
 #### BLE and WiFi Coexistence
 The system keeps BLE active alongside WiFi:
@@ -391,5 +395,11 @@ When making changes, verify:
 - Callbacks used extensively to decouple components (BLE provisioning, MCPWM capture)
 - State machine pattern for system state management
 - Preferences API for EEPROM-style storage (not raw EEPROM)
-- ESP-IDF driver APIs (LEDC, MCPWM) used directly for hardware peripherals for maximum precision
-- PWM 的佔空比或頻率更新在下一個完整的 PWM週期才生效,避免在當前週期中途改變造成不連續
+- ESP-IDF driver APIs (MCPWM) used directly for hardware peripherals for maximum precision
+- **MCPWM for PWM Generation**: Uses MCPWM instead of LEDC for glitch-free frequency switching
+  - `mcpwm_set_frequency()` for dynamic frequency changes (no timer reinitialization)
+  - `mcpwm_set_duty()` + `mcpwm_set_duty_type()` for duty cycle changes
+  - Hardware automatically applies changes at PWM cycle boundaries
+  - See `PWM_FREQUENCY_CHANGE_FIX.md` for technical details
+- **MCPWM for RPM Capture**: MCPWM UNIT_0 used for high-precision tachometer input capture
+- **Change Detection**: Always check if value changed before calling hardware APIs (performance optimization)

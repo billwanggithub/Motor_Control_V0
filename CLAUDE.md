@@ -5,9 +5,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Project Overview
 
 This is an ESP32-S3-based motor control system with PWM generation, RPM monitoring, BLE WiFi provisioning, and a web-based dashboard. The firmware runs on **ESP32-S3-DevKitC-1-N16R8** (16MB Flash + 8MB PSRAM) and provides:
-- PWM control (10 Hz - 500 kHz) with adaptive resolution using LEDC peripheral
+- PWM control (10 Hz - 500 kHz) with adaptive resolution using MCPWM peripheral
 - RPM measurement via **MCPWM capture peripheral** (80 MHz hardware timer, 12.5ns resolution) with configurable pole pairs
 - BLE provisioning for WiFi credentials
+- **WiFi AP mode with Captive Portal** - Device can act as standalone hotspot with auto-popup control interface
 - Web dashboard for real-time motor control and monitoring
 - EEPROM persistence for settings
 - **USB-CDC support** for direct USB serial communication (no UART chip required)
@@ -71,7 +72,7 @@ The system operates through distinct states managed in `main.cpp`:
 - **Single Characteristic Interface**: Uses one BLE characteristic for both read and write operations
 - **Service UUID**: `6e400001-b5a3-f393-e0a9-e50e24dcca9e`
 - **Control Characteristic**: `6e400002-b5a3-f393-e0a9-e50e24dcca9e`
-- **Commands**: `"ssid:password"`, `"START_WEB"`, `"IP"`, `"VER"`, `"LED:value"`
+- **Commands**: `"ssid:password"`, `"START_WEB"`, `"IP"`, `"VER"`, `"LED:value"`, `"AP:ON/OFF/STATUS"`
 - **State Machine**: Manages provisioning flow with callbacks to main application
 - **Persistent Operation**: BLE remains active after WiFi connection for future commands
 
@@ -112,6 +113,7 @@ The system operates through distinct states managed in `main.cpp`:
   - GET `/api/rpm` - Current RPM reading
   - POST `/api/pole-pairs` - Configure pole pairs
   - GET/POST `/api/led-brightness` - LED brightness control
+  - GET/POST `/api/ap-mode` - AP mode control and status
   - POST `/api/save` / `/api/load` - Settings management
   - GET/POST `/api/config` - UI customization
 - **Response Format**: `{success: true/false, message: "..."}` (frontend specifically checks `data.success`)
@@ -138,14 +140,31 @@ The system operates through distinct states managed in `main.cpp`:
   - `wifi <ssid> <password>` or `wifi connect` - WiFi connection
   - `ip` - Display network info
   - `start_web` - Start web server
+  - `ap on/off/status` - Control WiFi AP mode
 - **Typical Workflow**: `set wifi_ssid` → `set wifi_password` → `save` → `wifi connect` → `ip` → `start_web`
+
+#### 8. WiFi AP Mode with Captive Portal (`main.cpp` - `setupWiFiAP()`, `stopWiFiAP()`)
+- **Hardware**: ESP32-S3 WiFi peripheral in AP (Access Point) mode
+- **Default SSID**: "ESP32_Motor_Control"
+- **Default Password**: "12345678"
+- **IP Address**: 192.168.4.1 (fixed)
+- **DHCP Range**: 192.168.4.2 - 192.168.4.5 (up to 4 clients)
+- **DNS Server**: Wildcard DNS on port 53 redirects all queries to 192.168.4.1
+- **Captive Portal**: Auto-popup control interface when devices connect
+- **Detection Endpoints**: Supports Android (`/generate_204`, `/gen_204`, `/mobile/status.php`), iOS (`/hotspot-detect.html`), Windows (`/ncsi.txt`)
+- **AP+STA Mode**: Can simultaneously act as hotspot and connect to router
+- **Default State**: AP mode enabled by default, auto-starts on boot
+- **Persistence**: AP mode setting saved to EEPROM
+- **Control Methods**: CDC Console (`ap on/off/status`), BLE (`AP:ON/OFF/STATUS`), Web API (`/api/ap-mode`)
+- **Use Cases**: Standalone operation without router, field testing, factory setup
+- **See**: `AP_MODE_CAPTIVE_PORTAL_MEMO.md` for complete technical documentation
 
 ### File Organization
 
 ```
 FW/
 ├── src/
-│   ├── main.cpp                    # Main application logic, state machine, PWM, RPM, web server
+│   ├── main.cpp                    # Main application logic, state machine, PWM, RPM, web server, AP mode
 │   ├── main.cpp.ledc_backup        # Deprecated LEDC version (had glitches)
 │   └── ble_provisioning.cpp        # BLE provisioning implementation
 ├── include/
@@ -158,6 +177,7 @@ FW/
 ├── CLAUDE.md                       # Development guide (this file)
 ├── PWM_FREQUENCY_CHANGE_FIX.md     # Technical doc: PWM glitch fix using MCPWM
 ├── LANGUAGE_FIX_MEMO.md            # Technical doc: Language persistence fix (2025-11-04)
+├── AP_MODE_CAPTIVE_PORTAL_MEMO.md  # Technical doc: WiFi AP mode and Captive Portal (2025-11-05)
 ├── TODO_MEMO.md                    # Development notes and issue tracking
 └── README.md                       # User documentation (Traditional Chinese)
 ```
@@ -202,6 +222,26 @@ The system keeps BLE active alongside WiFi:
 - BLE loop continues in SYSTEM_WIFI_CONNECTED and SYSTEM_RUNNING states
 - This allows receiving "START_WEB" command and future BLE commands
 - Do NOT call `bleProvisioning.end()` or `BLEDevice::deinit()` after WiFi connection
+
+#### WiFi AP Mode and Web Server Integration
+**CRITICAL**: The web server must process requests regardless of system state when in AP mode:
+- `server.handleClient()` is called at the top of `loop()` unconditionally if `webServerStarted` is true
+- This is essential because AP-only mode keeps system in `SYSTEM_BLE_PROVISIONING` state
+- Without this, HTTP requests would never be processed when only AP mode is active
+- `dnsServer.processNextRequest()` must also run in every loop iteration when `apModeActive` is true
+
+**WiFi Mode Selection**:
+```cpp
+// AP only mode
+if (apModeEnabled && !connectingToSTA) {
+    WiFi.mode(WIFI_AP);
+}
+
+// AP+STA dual mode (when connecting to router while AP is active)
+if (apModeActive && connectingToSTA) {
+    WiFi.mode(WIFI_AP_STA);  // Preserve AP functionality
+}
+```
 
 #### Settings Save/Load Flow
 When adding new settings:
@@ -317,6 +357,35 @@ start_web               # Start web server
 # 4. Test persistence: press RESET, then use 'wifi connect' with saved credentials
 ```
 
+#### AP Mode Test Workflow (Standalone Operation - No Router Required)
+```bash
+# 1. Upload and monitor
+pio run --target upload && pio run --target uploadfs && pio device monitor
+
+# 2. AP mode auto-starts on boot (default enabled)
+# Check serial output for:
+# "✅ AP Mode Started Successfully!"
+# "📡 AP IP Address: 192.168.4.1"
+
+# 3. Connect phone to WiFi:
+# SSID: ESP32_Motor_Control
+# Password: 12345678
+
+# 4. Wait for Captive Portal auto-popup (Android/iOS)
+# OR manually visit: http://192.168.4.1
+# OR visit any URL (e.g., google.com) - auto-redirects
+
+# 5. Test AP mode control:
+ap status               # Check AP status
+ap off                  # Disable AP mode
+ap on                   # Enable AP mode
+save                    # Persist setting
+
+# 6. Test dual-mode (AP + STA):
+wifi connect            # Connect to router while AP remains active
+ip                      # Shows both AP IP (192.168.4.1) and STA IP
+```
+
 #### BLE Test Workflow
 ```bash
 # 1. Upload and monitor
@@ -348,28 +417,37 @@ Use 115200 baud. The code has extensive debug output with emoji markers:
    - "Cannot start web server": Verify WiFi connection with `ip` command first
    - BLE IP truncation: Use CDC `ip` command or BLE "IP" command for full address
 
-3. **PWM/RPM Issues**:
+3. **AP Mode Issues**:
+   - "Cannot connect to AP": Verify password is "12345678" and phone supports 2.4GHz WiFi
+   - "Connected but cannot access web": Disable mobile data, verify IP is 192.168.4.x, try http://192.168.4.1
+   - "Captive Portal not auto-popup": Manual workaround - visit any URL (e.g., google.com) or http://192.168.4.1 directly
+   - "Web server not responding in AP mode": Check serial output for "server.handleClient()" being called in loop()
+
+4. **PWM/RPM Issues**:
    - "PWM has glitches when changing": Verify using fade service (see "PWM Cycle-Synchronized Updates" section)
    - "RPM always 0": Check tachometer connections (GPIO 11), pole pairs setting, and signal level (3.3V)
 
-4. **Settings Issues**:
+5. **Settings Issues**:
    - "Console commands not working": Verify 115200 baud and newline characters enabled
    - "Settings not persisting": Use `save` command after changes
    - "Saved WiFi not auto-connecting": System requires manual `wifi connect` command by design
 
-5. **LED Issues**:
+6. **LED Issues**:
    - "LED brightness not changing": Ensure `setLEDBrightness()` is called after changing `motorSettings.ledBrightness`
 
 #### Testing Checklist
 When making changes, verify:
 1. CDC Console workflow (full flow without BLE)
 2. BLE provisioning flow (credentials → web server start)
-3. PWM cycle-synchronized updates (use oscilloscope to verify no glitches at cycle boundaries when changing duty/frequency)
-4. RPM measurement accuracy (use known input frequency)
-5. Settings persistence (save → reboot → verify auto-load)
-6. Web interface controls and API responses
-7. Multi-interface consistency (change via one interface, verify via others)
-8. Serial output (no unexpected errors)
+3. AP mode functionality (connect → captive portal → web access)
+4. AP mode controls (CDC/BLE/Web API all working)
+5. AP+STA dual mode (AP active while connected to router)
+6. PWM cycle-synchronized updates (use oscilloscope to verify no glitches at cycle boundaries when changing duty/frequency)
+7. RPM measurement accuracy (use known input frequency)
+8. Settings persistence (save → reboot → verify auto-load, including AP mode setting)
+9. Web interface controls and API responses
+10. Multi-interface consistency (change via one interface, verify via others)
+11. Serial output (no unexpected errors)
 
 ### Pin Configuration (ESP32-S3-DevKitC-1)
 - **GPIO 10**: PWM output (motor driver control)
@@ -389,6 +467,14 @@ When making changes, verify:
 #define DEFAULT_POLE_PAIRS     2
 #define DEFAULT_MAX_FREQ       100000 // 100 kHz
 #define DEFAULT_LED_BRIGHTNESS 25     // RGB LED brightness (0-255)
+#define DEFAULT_AP_MODE_ENABLED true  // AP mode enabled by default
+
+// WiFi AP configuration (main.cpp)
+#define AP_SSID            "ESP32_Motor_Control"
+#define AP_PASSWORD        "12345678"
+#define AP_DEFAULT_IP      IPAddress(192, 168, 4, 1)
+#define AP_GATEWAY         IPAddress(192, 168, 4, 1)
+#define AP_SUBNET          IPAddress(255, 255, 255, 0)
 
 // Hardware configuration
 #define PWM_CHANNEL         LEDC_CHANNEL_0
@@ -424,6 +510,12 @@ When making changes, verify:
 - RPM measurement requires 3.3V compatible tachometer signal
 - WiFi credentials stored in plaintext in EEPROM - suitable for development/testing only
 - System does not auto-connect to saved WiFi on boot - requires manual `wifi connect` or BLE provisioning
+- **AP Mode Limitations**:
+  - AP SSID and password are hardcoded in firmware (not user-configurable via UI)
+  - Maximum 4 simultaneous client connections
+  - No authentication/authorization on web interface
+  - HTTP only (no HTTPS encryption)
+  - Captive Portal auto-popup reliability varies by device/OS version
 - **ESP32-S3 Specific**:
   - First upload may require holding BOOT button to enter download mode
   - USB-CDC mode: Serial port may disconnect/reconnect after firmware upload
@@ -444,3 +536,4 @@ When making changes, verify:
   - See `PWM_FREQUENCY_CHANGE_FIX.md` for technical details
 - **MCPWM for RPM Capture**: MCPWM UNIT_0 used for high-precision tachometer input capture
 - **Change Detection**: Always check if value changed before calling hardware APIs (performance optimization)
+- auto remove null file

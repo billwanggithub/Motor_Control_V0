@@ -500,6 +500,17 @@
                         <span class="lang-en">WiFi password (8-64 characters)</span>
                     </span>
                 </div>
+                <div class="form-group">
+                    <label>
+                        <input type="checkbox" id="apModeEnabled" style="margin-right: 10px;">
+                        <span class="lang-zh-CN">啟用 AP 熱點模式</span>
+                        <span class="lang-en">Enable AP (Hotspot) Mode</span>
+                    </label>
+                    <span class="help-text">
+                        <span class="lang-zh-CN">開機時自動啟動 WiFi 熱點 (SSID: ESP32_Motor_Control, IP: 192.168.4.1)</span>
+                        <span class="lang-en">Auto-start WiFi hotspot on boot (SSID: ESP32_Motor_Control, IP: 192.168.4.1)</span>
+                    </span>
+                </div>
             </div>
 
             <!-- 操作按鈕 -->
@@ -600,6 +611,13 @@
                 document.getElementById('wifiSSID').value = data.wifiSSID || '';
                 document.getElementById('wifiPassword').value = data.wifiPassword || '';
 
+                // 載入 AP 模式設定
+                const apResponse = await fetch('/api/ap-mode');
+                const apData = await apResponse.json();
+                if (apData.success) {
+                    document.getElementById('apModeEnabled').checked = apData.enabled || false;
+                }
+
                 showMessage('設置載入成功 / Settings loaded successfully', 'success');
             } catch (error) {
                 showMessage('載入設置失敗 / Failed to load settings: ' + error.message, 'error');
@@ -637,7 +655,20 @@
 
                 const data = await response.json();
                 if (data.success) {
-                    showMessage('設置已應用 / Settings applied successfully', 'success');
+                    // 保存 AP 模式設定
+                    const apEnabled = document.getElementById('apModeEnabled').checked;
+                    const apResponse = await fetch('/api/ap-mode', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+                        body: 'enabled=' + apEnabled
+                    });
+                    const apData = await apResponse.json();
+
+                    if (apData.success) {
+                        showMessage('設置已應用 / Settings applied successfully', 'success');
+                    } else {
+                        showMessage('設置已應用但 AP 模式設定失敗 / Settings applied but AP mode failed', 'warning');
+                    }
 
                     // 通知其他頁面更新
                     localStorage.setItem('settingsUpdated', Date.now().toString());

@@ -3,6 +3,9 @@
 
 // 外部函數聲明（定義於 main.cpp）
 extern void setLEDBrightness(uint8_t brightness);
+extern void setupWiFiAP();
+extern void stopWiFiAP();
+extern bool apModeActive;
 
 // Global instance
 BLEProvisioning bleProvisioning;
@@ -301,6 +304,50 @@ void BLEProvisioningCharacteristicCallbacks::onWrite(BLECharacteristic* pCharact
                 pCharacteristic->notify();
                 Serial.printf("❌ Invalid LED brightness value: %d\n", brightness);
             }
+        } else if (value.startsWith("AP:")) {
+            // Handle AP mode command format: "AP:ON" or "AP:OFF" or "AP:STATUS"
+            String apCommand = value.substring(3);  // 取得 "AP:" 之後的命令
+            apCommand.toUpperCase();
+
+            if (apCommand == "ON") {
+                if (!apModeActive) {
+                    setupWiFiAP();
+                    String response = "AP_MODE:STARTED";
+                    pCharacteristic->setValue(std::string(response.c_str()));
+                    pCharacteristic->notify();
+                    Serial.println("📡 AP mode started via BLE");
+                } else {
+                    String response = "AP_MODE:ALREADY_ACTIVE";
+                    pCharacteristic->setValue(std::string(response.c_str()));
+                    pCharacteristic->notify();
+                    Serial.println("⚠️  AP mode already active");
+                }
+            } else if (apCommand == "OFF") {
+                if (apModeActive) {
+                    stopWiFiAP();
+                    String response = "AP_MODE:STOPPED";
+                    pCharacteristic->setValue(std::string(response.c_str()));
+                    pCharacteristic->notify();
+                    Serial.println("📡 AP mode stopped via BLE");
+                } else {
+                    String response = "AP_MODE:NOT_ACTIVE";
+                    pCharacteristic->setValue(std::string(response.c_str()));
+                    pCharacteristic->notify();
+                    Serial.println("⚠️  AP mode not active");
+                }
+            } else if (apCommand == "STATUS") {
+                String response = apModeActive ?
+                    "AP_MODE:ACTIVE:" + WiFi.softAPIP().toString() :
+                    "AP_MODE:INACTIVE";
+                pCharacteristic->setValue(std::string(response.c_str()));
+                pCharacteristic->notify();
+                Serial.printf("📡 AP status requested via BLE: %s\n", response.c_str());
+            } else {
+                String response = "ERROR:Invalid AP command (use ON/OFF/STATUS)";
+                pCharacteristic->setValue(std::string(response.c_str()));
+                pCharacteristic->notify();
+                Serial.printf("❌ Invalid AP command: %s\n", apCommand.c_str());
+            }
         } else {
             // Parse WiFi credentials format: "ssid:password"
             int colonIndex = value.indexOf(':');
@@ -327,8 +374,8 @@ void BLEProvisioningCharacteristicCallbacks::onWrite(BLECharacteristic* pCharact
                 pProvisioning->updateState(BLE_CREDENTIALS_RECEIVED);
                 
             } else {
-                Serial.printf("❌ Invalid format. Use 'ssid:password', 'START_WEB', 'IP', 'VER', or 'LED:value'\n");
-                String response = "ERROR:Use format 'ssid:password', 'START_WEB', 'IP', 'VER', or 'LED:value'";
+                Serial.printf("❌ Invalid format. Use 'ssid:password', 'START_WEB', 'IP', 'VER', 'LED:value', or 'AP:ON/OFF/STATUS'\n");
+                String response = "ERROR:Use format 'ssid:password', 'START_WEB', 'IP', 'VER', 'LED:value', or 'AP:ON/OFF/STATUS'";
                 pCharacteristic->setValue(std::string(response.c_str()));
                 pCharacteristic->notify();
             }

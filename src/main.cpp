@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <WebServer.h>
+#include <DNSServer.h>
 #include <ArduinoJson.h>
 #include <Preferences.h>
 #include <driver/ledc.h>
@@ -17,7 +18,14 @@
 
 // ⚠️ WiFi credentials - Replace with your actual values
 const char* WIFI_SSID = "billcat";
-const char* WIFI_PASSWORD = "0972156072"; 
+const char* WIFI_PASSWORD = "0972156072";
+
+// WiFi AP Mode Configuration (Access Point)
+#define AP_SSID           "ESP32_Motor_Control"  // AP 模式的 SSID
+#define AP_PASSWORD       "12345678"              // AP 模式的密碼（最少 8 字元）
+#define AP_DEFAULT_IP     IPAddress(192, 168, 4, 1)  // AP 模式的 IP 位址
+#define AP_GATEWAY        IPAddress(192, 168, 4, 1)
+#define AP_SUBNET         IPAddress(255, 255, 255, 0) 
 
 // Pin definitions for ESP32-S3-DevKitC-1
 #define PWM_OUTPUT_PIN      10    // PWM output to motor driver
@@ -46,6 +54,7 @@ const char* WIFI_PASSWORD = "0972156072";
 #define DEFAULT_LED_BRIGHTNESS 25  // RGB LED 亮度 (0-255)
 #define DEFAULT_RPM_UPDATE_RATE 100 // RPM 圖表更新率（毫秒），內部設置不對外公開
 #define DEFAULT_PULSE_WIDTH_US 10  // 脈衝寬度（微秒），當 PWM 頻率或占空比改變時
+#define DEFAULT_AP_MODE_ENABLED true  // AP 模式預設為開啟
 
 // Structure for motor settings
 struct MotorSettings {
@@ -64,6 +73,7 @@ struct MotorSettings {
     String wifiPassword = "";      // WiFi 密碼（保存的認證）
     uint32_t rpmUpdateRate = DEFAULT_RPM_UPDATE_RATE; // RPM 圖表更新率（毫秒），內部設置
     uint16_t pulseWidthUs = DEFAULT_PULSE_WIDTH_US;  // 脈衝寬度（微秒）
+    bool apModeEnabled = DEFAULT_AP_MODE_ENABLED;    // AP 模式開關（預設開啟）
 };
 
 // Forward declarations
@@ -71,6 +81,8 @@ void setupPreferences();
 void setupPWM();
 void setupRPMCounter();
 void setupBLEProvisioning();
+void setupWiFiAP();
+void stopWiFiAP();
 void setupWiFiFromBLE(String ssid, String password);
 void connectToWiFi(String ssid, String password);
 void setupWebServer();
@@ -101,6 +113,9 @@ void printConsoleHelp();
 void printSystemSettings();
 void manualStartWebServer();
 
+// WiFi AP 事件處理
+void WiFiAPEvent(WiFiEvent_t event, WiFiEventInfo_t info);
+
 // System States
 enum SystemState {
     SYSTEM_BLE_PROVISIONING,
@@ -112,6 +127,7 @@ enum SystemState {
 // Global variables
 MotorSettings motorSettings;
 WebServer server(80);
+DNSServer dnsServer;
 Preferences preferences;
 
 // MCPWM PWM生成相關變數
@@ -130,6 +146,7 @@ float currentInputFrequency = 0.0;  // Real tachometer input frequency in Hz
 uint32_t systemStartTime = 0;
 bool wifiConnected = false;
 bool webServerStarted = false;
+bool apModeActive = false;  // AP 模式是否正在運作
 SystemState currentSystemState = SYSTEM_BLE_PROVISIONING;
 
 // RGB LED (WS2812) on GPIO 48
@@ -216,6 +233,23 @@ void setup() {
     Serial.println("Setting up BLE provisioning...");
     setupBLEProvisioning();
 
+    // 註冊 WiFi AP 事件監聽器
+    WiFi.onEvent(WiFiAPEvent);
+    Serial.println("✅ WiFi AP event listener registered");
+
+    // 啟動 WiFi AP 模式（如果已啟用）
+    if (motorSettings.apModeEnabled) {
+        setupWiFiAP();
+
+        // 如果 AP 啟動成功，立即啟動 Web 伺服器
+        if (apModeActive && !webServerStarted) {
+            Serial.println("🌐 Starting Web server for AP mode...");
+            setupWebServer();
+            Serial.println("✅ Web server started for AP mode");
+            Serial.printf("🌐 Access dashboard at: http://%s\n", WiFi.softAPIP().toString().c_str());
+        }
+    }
+
     // 檢查是否有保存的 WiFi 設定，如果有則自動連接
     if (motorSettings.wifiSSID.length() > 0 && motorSettings.wifiPassword.length() > 0) {
         Serial.println("\n📡 偵測到保存的 WiFi 設定，嘗試自動連接...");
@@ -244,7 +278,17 @@ void setup() {
 
 void loop() {
     unsigned long currentTime = millis();
-    
+
+    // 處理 DNS 請求（用於 Captive Portal）
+    if (apModeActive) {
+        dnsServer.processNextRequest();
+    }
+
+    // 處理 Web 伺服器請求（無論系統狀態如何，只要 Web 伺服器已啟動）
+    if (webServerStarted) {
+        server.handleClient();
+    }
+
     // CDC Console 命令處理
     if (Serial.available()) {
         String input = Serial.readStringUntil('\n');
@@ -255,7 +299,7 @@ void loop() {
             processConsoleCommand(input);
         }
     }
-    
+
     // Handle different system states
     switch (currentSystemState) {
         case SYSTEM_BLE_PROVISIONING:
@@ -277,10 +321,7 @@ void loop() {
         case SYSTEM_RUNNING:
             // Continue processing BLE in both WIFI_CONNECTED and RUNNING states
             bleProvisioning.loop();
-            
-            // Handle web server requests
-            server.handleClient();
-            
+
             // Debug print every 10 seconds in WIFI_CONNECTED state
             if (currentSystemState == SYSTEM_WIFI_CONNECTED && currentTime - lastDebugPrint >= 10000) {
                 Serial.printf("📊 State: WIFI_CONNECTED | Web Server: %s | IP: %s | BLE: Active\n", 
@@ -340,6 +381,107 @@ void setupBLEProvisioning() {
     }
 }
 
+// WiFi AP Mode Setup (Access Point)
+void setupWiFiAP() {
+    if (!motorSettings.apModeEnabled) {
+        Serial.println("⚠️  AP mode is disabled in settings");
+        return;
+    }
+
+    Serial.println("\n📡 Starting WiFi AP Mode...");
+    Serial.printf("   SSID: %s\n", AP_SSID);
+    Serial.printf("   Password: %s\n", AP_PASSWORD);
+
+    // 配置 AP 的 IP 位址
+    if (!WiFi.softAPConfig(AP_DEFAULT_IP, AP_GATEWAY, AP_SUBNET)) {
+        Serial.println("❌ AP Config Failed!");
+        return;
+    }
+
+    // 啟動 AP（設定最大連線數為 4）
+    bool apStarted = WiFi.softAP(AP_SSID, AP_PASSWORD, 1, 0, 4);
+
+    if (apStarted) {
+        apModeActive = true;
+        IPAddress IP = WiFi.softAPIP();
+        Serial.println("✅ AP Mode Started Successfully!");
+        Serial.printf("📡 AP IP Address: %s\n", IP.toString().c_str());
+        Serial.printf("📡 AP Subnet: %s\n", WiFi.softAPSubnetMask().toString().c_str());
+        Serial.printf("🌐 Connect to WiFi '%s' and access: http://%s\n", AP_SSID, IP.toString().c_str());
+        Serial.println("📋 DHCP Server is automatically enabled (IP range: 192.168.4.2 - 192.168.4.5)");
+
+        // 啟動 DNS 伺服器用於 Captive Portal
+        // 將所有 DNS 查詢重定向到 AP IP (192.168.4.1)
+        const byte DNS_PORT = 53;
+        dnsServer.start(DNS_PORT, "*", AP_DEFAULT_IP);
+        Serial.println("✅ DNS Server started (Captive Portal enabled)");
+        Serial.println("📱 Android devices will auto-open the control page");
+
+        // 如果沒有 STA 連接，設定 LED 為紫色（AP 模式特有顏色）
+        if (!wifiConnected) {
+            setStatusLED(128, 0, 128);  // 紫色表示 AP 模式運作中
+        }
+    } else {
+        Serial.println("❌ AP Mode Failed to Start!");
+        apModeActive = false;
+    }
+}
+
+// Stop WiFi AP Mode
+void stopWiFiAP() {
+    if (apModeActive) {
+        Serial.println("🔴 Stopping WiFi AP Mode...");
+        dnsServer.stop();  // 停止 DNS 伺服器
+        WiFi.softAPdisconnect(true);
+        apModeActive = false;
+        Serial.println("✅ AP Mode Stopped");
+        Serial.println("✅ DNS Server stopped");
+
+        // 如果沒有 STA 連接，關閉 LED
+        if (!wifiConnected) {
+            setStatusLEDOff();
+        }
+    }
+}
+
+// WiFi AP Event Handler
+void WiFiAPEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
+    switch(event) {
+        case ARDUINO_EVENT_WIFI_AP_STACONNECTED:
+            {
+                // 設備連接到 AP
+                wifi_event_ap_staconnected_t* data = (wifi_event_ap_staconnected_t*) &info;
+                Serial.println("📱 Device connected to AP!");
+                Serial.printf("   MAC Address: %02X:%02X:%02X:%02X:%02X:%02X\n",
+                             data->mac[0], data->mac[1], data->mac[2],
+                             data->mac[3], data->mac[4], data->mac[5]);
+                Serial.printf("   Total connected devices: %d\n", WiFi.softAPgetStationNum());
+
+                // 確保 Web 伺服器已啟動
+                if (!webServerStarted) {
+                    Serial.println("🌐 Starting Web server for AP client...");
+                    setupWebServer();
+                }
+            }
+            break;
+
+        case ARDUINO_EVENT_WIFI_AP_STADISCONNECTED:
+            {
+                // 設備從 AP 斷開
+                wifi_event_ap_stadisconnected_t* data = (wifi_event_ap_stadisconnected_t*) &info;
+                Serial.println("📱 Device disconnected from AP");
+                Serial.printf("   MAC Address: %02X:%02X:%02X:%02X:%02X:%02X\n",
+                             data->mac[0], data->mac[1], data->mac[2],
+                             data->mac[3], data->mac[4], data->mac[5]);
+                Serial.printf("   Total connected devices: %d\n", WiFi.softAPgetStationNum());
+            }
+            break;
+
+        default:
+            break;
+    }
+}
+
 void connectToWiFi(String ssid, String password) {
     setupWiFiFromBLE(ssid, password);
 }
@@ -354,7 +496,15 @@ void onBLECredentialsReceived(String ssid, String password) {
 
 void setupWiFiFromBLE(String ssid, String password) {
     Serial.printf("🔗 Connecting to WiFi: %s\n", ssid.c_str());
-    
+
+    // 如果 AP 模式已啟動，設定為 AP+STA 模式
+    if (apModeActive) {
+        WiFi.mode(WIFI_AP_STA);
+        Serial.println("📡 Running in AP+STA mode (Access Point + Station)");
+    } else {
+        WiFi.mode(WIFI_STA);
+    }
+
     WiFi.begin(ssid.c_str(), password.c_str());
     
     int attempts = 0;
@@ -599,7 +749,70 @@ void setupWebServer() {
         Serial.printf("  Found file: %s (size: %d bytes)\n", file.name(), file.size());
         file = root.openNextFile();
     }
-    
+
+    // ==================== Captive Portal 檢測端點 ====================
+    // 測試端點 - 簡單的回應測試連接
+    server.on("/test", HTTP_GET, []() {
+        Serial.println("🧪 Test endpoint accessed");
+        server.send(200, "text/plain", "ESP32 Web Server is working! IP: " + WiFi.softAPIP().toString());
+    });
+
+    // Android Captive Portal 檢測 - 返回 200 而不是 302 以觸發彈出
+    server.on("/generate_204", HTTP_GET, []() {
+        Serial.println("📱 Android Captive Portal detected (generate_204)");
+        // 返回 200 + HTML 內容讓 Android 認為有 Captive Portal
+        String html = "<!DOCTYPE html><html><head>";
+        html += "<meta http-equiv='refresh' content='0;url=http://192.168.4.1/'>";
+        html += "</head><body>Redirecting...</body></html>";
+        server.send(200, "text/html", html);
+    });
+
+    server.on("/gen_204", HTTP_GET, []() {
+        Serial.println("📱 Android Captive Portal detected (gen_204)");
+        String html = "<!DOCTYPE html><html><head>";
+        html += "<meta http-equiv='refresh' content='0;url=http://192.168.4.1/'>";
+        html += "</head><body>Redirecting...</body></html>";
+        server.send(200, "text/html", html);
+    });
+
+    // Google connectivity check - 多種 URL 格式
+    server.on("/connectivitycheck.gstatic.com/generate_204", HTTP_GET, []() {
+        Serial.println("📱 Google connectivity check detected");
+        String html = "<!DOCTYPE html><html><head>";
+        html += "<meta http-equiv='refresh' content='0;url=http://192.168.4.1/'>";
+        html += "</head><body>Redirecting...</body></html>";
+        server.send(200, "text/html", html);
+    });
+
+    // Android 7+ 額外檢測端點
+    server.on("/mobile/status.php", HTTP_GET, []() {
+        Serial.println("📱 Android mobile status check");
+        String html = "<!DOCTYPE html><html><head>";
+        html += "<meta http-equiv='refresh' content='0;url=http://192.168.4.1/'>";
+        html += "</head><body>Redirecting...</body></html>";
+        server.send(200, "text/html", html);
+    });
+
+    // Microsoft NCSI (Windows)
+    server.on("/ncsi.txt", HTTP_GET, []() {
+        Serial.println("📱 Windows NCSI detected");
+        server.send(200, "text/plain", "Microsoft NCSI");
+    });
+
+    // Apple Captive Portal 檢測
+    server.on("/hotspot-detect.html", HTTP_GET, []() {
+        Serial.println("📱 Apple Captive Portal detected");
+        server.sendHeader("Location", "http://192.168.4.1/", true);
+        server.send(302, "text/html", "");
+    });
+
+    server.on("/library/test/success.html", HTTP_GET, []() {
+        Serial.println("📱 Apple connectivity test detected");
+        server.sendHeader("Location", "http://192.168.4.1/", true);
+        server.send(302, "text/html", "");
+    });
+    // ==================== End Captive Portal ====================
+
     // Root path - serve index.html with improved error handling
     server.on("/", HTTP_GET, []() {
         Serial.println("🌐 Root path requested");
@@ -828,6 +1041,71 @@ void setupWebServer() {
 
     // API: LED Brightness OPTIONS (CORS preflight)
     server.on("/api/led-brightness", HTTP_OPTIONS, []() {
+        server.sendHeader("Access-Control-Allow-Origin", "*");
+        server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+        server.sendHeader("Access-Control-Allow-Headers", "Content-Type");
+        server.send(200);
+    });
+
+    // API: Get AP Mode Status (GET)
+    server.on("/api/ap-mode", HTTP_GET, []() {
+        Serial.println("📡 API request: GET /api/ap-mode");
+        server.sendHeader("Access-Control-Allow-Origin", "*");
+        server.sendHeader("Content-Type", "application/json");
+
+        JsonDocument doc;
+        doc["enabled"] = motorSettings.apModeEnabled;
+        doc["active"] = apModeActive;
+        if (apModeActive) {
+            doc["ip"] = WiFi.softAPIP().toString();
+            doc["ssid"] = AP_SSID;
+            doc["clients"] = WiFi.softAPgetStationNum();
+        }
+        doc["success"] = true;
+
+        String response;
+        serializeJson(doc, response);
+        server.send(200, "application/json", response);
+    });
+
+    // API: Control AP Mode (POST)
+    server.on("/api/ap-mode", HTTP_POST, []() {
+        Serial.println("📡 API request: POST /api/ap-mode");
+        server.sendHeader("Access-Control-Allow-Origin", "*");
+        server.sendHeader("Content-Type", "application/json");
+
+        if (server.hasArg("enabled")) {
+            String enabledArg = server.arg("enabled");
+            bool enable = (enabledArg == "true" || enabledArg == "1");
+
+            if (enable) {
+                if (!apModeActive) {
+                    motorSettings.apModeEnabled = true;
+                    setupWiFiAP();
+                    Serial.println("✅ AP mode enabled via Web API");
+                    server.send(200, "application/json", "{\"success\":true,\"message\":\"AP mode enabled\"}");
+                } else {
+                    Serial.println("⚠️  AP mode already active");
+                    server.send(200, "application/json", "{\"success\":true,\"message\":\"AP mode already active\"}");
+                }
+            } else {
+                if (apModeActive) {
+                    motorSettings.apModeEnabled = false;
+                    stopWiFiAP();
+                    Serial.println("✅ AP mode disabled via Web API");
+                    server.send(200, "application/json", "{\"success\":true,\"message\":\"AP mode disabled\"}");
+                } else {
+                    Serial.println("⚠️  AP mode not active");
+                    server.send(200, "application/json", "{\"success\":true,\"message\":\"AP mode not active\"}");
+                }
+            }
+        } else {
+            server.send(400, "application/json", "{\"success\":false,\"message\":\"Missing enabled parameter\"}");
+        }
+    });
+
+    // API: AP Mode OPTIONS (CORS preflight)
+    server.on("/api/ap-mode", HTTP_OPTIONS, []() {
         server.sendHeader("Access-Control-Allow-Origin", "*");
         server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
         server.sendHeader("Access-Control-Allow-Headers", "Content-Type");
@@ -1235,6 +1513,7 @@ void saveSettings() {
     preferences.putString("wifiSSID", motorSettings.wifiSSID);
     preferences.putString("wifiPass", motorSettings.wifiPassword);
     preferences.putUInt("rpmUpdate", motorSettings.rpmUpdateRate);
+    preferences.putBool("apModeEn", motorSettings.apModeEnabled);
 
     Serial.println("✅ Settings saved to EEPROM");
 
@@ -1262,10 +1541,12 @@ void loadSettings() {
     motorSettings.wifiSSID = preferences.getString("wifiSSID", "");
     motorSettings.wifiPassword = preferences.getString("wifiPass", "");
     motorSettings.rpmUpdateRate = preferences.getUInt("rpmUpdate", DEFAULT_RPM_UPDATE_RATE);
+    motorSettings.apModeEnabled = preferences.getBool("apModeEn", DEFAULT_AP_MODE_ENABLED);
 
-    Serial.printf("✅ Settings loaded: Freq=%d, Duty=%.1f, Poles=%d, Language=%s, LED Brightness=%d, RPM Update=%dms\n",
+    Serial.printf("✅ Settings loaded: Freq=%d, Duty=%.1f, Poles=%d, Language=%s, LED Brightness=%d, RPM Update=%dms, AP Mode=%s\n",
                   motorSettings.frequency, motorSettings.duty, motorSettings.polePairs,
-                  motorSettings.language.c_str(), motorSettings.ledBrightness, motorSettings.rpmUpdateRate);
+                  motorSettings.language.c_str(), motorSettings.ledBrightness, motorSettings.rpmUpdateRate,
+                  motorSettings.apModeEnabled ? "Enabled" : "Disabled");
 
     // 顯示 WiFi 設定狀態（不顯示實際密碼，只顯示長度）
     if (motorSettings.wifiSSID.length() > 0) {
@@ -1309,6 +1590,9 @@ String getSystemStatus() {
     doc["firmwareVersion"] = FIRMWARE_VERSION;  // Add firmware version
     doc["ledBrightness"] = motorSettings.ledBrightness;  // Add LED brightness
     doc["rpmUpdateRate"] = motorSettings.rpmUpdateRate;  // RPM 圖表更新率
+    doc["apModeEnabled"] = motorSettings.apModeEnabled;  // AP 模式設定
+    doc["apModeActive"] = apModeActive;  // AP 模式運作狀態
+    doc["apIP"] = apModeActive ? WiFi.softAPIP().toString() : "";  // AP IP 位址
 
     String output;
     serializeJson(doc, output);
@@ -1346,6 +1630,9 @@ void printConsoleHelp() {
     Serial.println("  wifi connect                   - 使用保存的認證連接 WiFi");
     Serial.println("  ip                             - 顯示當前 IP 地址");
     Serial.println("  start_web                      - 啟動 Web 伺服器");
+    Serial.println("  ap on                          - 啟動 AP 模式（熱點）");
+    Serial.println("  ap off                         - 關閉 AP 模式");
+    Serial.println("  ap status                      - 顯示 AP 模式狀態");
     Serial.println("");
     Serial.println("══════════════════════════════════════════════════════════════\n");
 }
@@ -1380,11 +1667,18 @@ void printSystemSettings() {
     Serial.println("🌐 Network Status:");
     Serial.printf("  WiFi Connected:   %10s\n", (WiFi.status() == WL_CONNECTED) ? "Yes" : "No");
     if (WiFi.status() == WL_CONNECTED) {
-        Serial.printf("  IP Address:       %s\n", WiFi.localIP().toString().c_str());
+        Serial.printf("  STA IP Address:   %s\n", WiFi.localIP().toString().c_str());
     }
     Serial.printf("  Saved WiFi SSID:  %s\n", motorSettings.wifiSSID.length() > 0 ? motorSettings.wifiSSID.c_str() : "(not set)");
     Serial.printf("  WiFi Password:    %s\n", motorSettings.wifiPassword.length() > 0 ? "********" : "(not set)");
     Serial.printf("  BLE Connected:    %10s\n", bleProvisioning.isDeviceConnected() ? "Yes" : "No");
+    Serial.printf("  AP Mode Enabled:  %10s\n", motorSettings.apModeEnabled ? "Yes" : "No");
+    Serial.printf("  AP Mode Active:   %10s\n", apModeActive ? "Yes" : "No");
+    if (apModeActive) {
+        Serial.printf("  AP IP Address:    %s\n", WiFi.softAPIP().toString().c_str());
+        Serial.printf("  AP SSID:          %s\n", AP_SSID);
+        Serial.printf("  AP Clients:       %10d\n", WiFi.softAPgetStationNum());
+    }
     Serial.println("");
 
     // UI Settings
@@ -1619,6 +1913,52 @@ void processConsoleCommand(String command) {
     // Start web server command
     if (command == "start_web") {
         manualStartWebServer();
+        return;
+    }
+
+    // AP commands
+    if (command.startsWith("ap ")) {
+        String params = command.substring(3);
+        params.trim();
+
+        if (params == "on") {
+            if (apModeActive) {
+                Serial.println("⚠️  AP mode is already active");
+                return;
+            }
+            motorSettings.apModeEnabled = true;
+            setupWiFiAP();
+            Serial.println("💡 Use 'save' to persist AP mode setting");
+            return;
+        }
+
+        if (params == "off") {
+            if (!apModeActive) {
+                Serial.println("⚠️  AP mode is not active");
+                return;
+            }
+            motorSettings.apModeEnabled = false;
+            stopWiFiAP();
+            Serial.println("✅ AP mode disabled");
+            Serial.println("💡 Use 'save' to persist AP mode setting");
+            return;
+        }
+
+        if (params == "status") {
+            Serial.println("📡 AP Mode Status:");
+            Serial.printf("  Enabled in settings: %s\n", motorSettings.apModeEnabled ? "Yes" : "No");
+            Serial.printf("  Currently active:    %s\n", apModeActive ? "Yes" : "No");
+            if (apModeActive) {
+                Serial.printf("  SSID:                %s\n", AP_SSID);
+                Serial.printf("  Password:            %s\n", AP_PASSWORD);
+                Serial.printf("  IP Address:          %s\n", WiFi.softAPIP().toString().c_str());
+                Serial.printf("  Connected clients:   %d\n", WiFi.softAPgetStationNum());
+            }
+            return;
+        }
+
+        Serial.println("❌ Error: Invalid AP command");
+        Serial.println("💡 Usage: ap on | ap off | ap status");
         return;
     }
 

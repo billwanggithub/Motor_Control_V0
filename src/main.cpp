@@ -43,6 +43,7 @@ const char* WIFI_PASSWORD = "0972156072";
 #define DEFAULT_POLE_PAIRS  2
 #define DEFAULT_MAX_FREQ    100000 // Hz
 #define DEFAULT_LED_BRIGHTNESS 25  // RGB LED 亮度 (0-255)
+#define DEFAULT_RPM_UPDATE_RATE 100 // RPM 圖表更新率（毫秒），內部設置不對外公開
 
 // Structure for motor settings
 struct MotorSettings {
@@ -59,6 +60,7 @@ struct MotorSettings {
     uint8_t ledBrightness = DEFAULT_LED_BRIGHTNESS;  // RGB LED 亮度 (0-255)
     String wifiSSID = "";          // WiFi SSID（保存的認證）
     String wifiPassword = "";      // WiFi 密碼（保存的認證）
+    uint32_t rpmUpdateRate = DEFAULT_RPM_UPDATE_RATE; // RPM 圖表更新率（毫秒），內部設置
 };
 
 // Forward declarations
@@ -784,7 +786,7 @@ void setupWebServer() {
     server.on("/api/config", HTTP_GET, []() {
         server.sendHeader("Access-Control-Allow-Origin", "*");
         server.sendHeader("Content-Type", "application/json");
-        
+
         JsonDocument doc;
         doc["title"] = motorSettings.title;
         doc["subtitle"] = motorSettings.subtitle;
@@ -792,7 +794,13 @@ void setupWebServer() {
         doc["dutyStepSize"] = motorSettings.dutyStepSize;
         doc["freqStepSize"] = motorSettings.freqStepSize;
         doc["language"] = motorSettings.language;
-        
+        doc["rpmUpdateRate"] = motorSettings.rpmUpdateRate;
+        doc["maxFrequency"] = motorSettings.maxFrequency;
+        doc["polePairs"] = motorSettings.polePairs;
+        doc["wifiSSID"] = motorSettings.wifiSSID;
+        doc["wifiPassword"] = ""; // 不返回實際密碼，只返回空字串表示有設置
+        doc["ledBrightness"] = motorSettings.ledBrightness;
+
         String response;
         serializeJson(doc, response);
         server.send(200, "application/json", response);
@@ -853,13 +861,62 @@ void setupWebServer() {
             if (newLanguage == "en" || newLanguage == "zh-CN") {
                 motorSettings.language = newLanguage;
                 changed = true;
-                
+
                 // Auto-save language setting to EEPROM immediately
                 preferences.putString("language", motorSettings.language);
                 Serial.printf("💾 Language changed to '%s' and saved to EEPROM\n", motorSettings.language.c_str());
             }
         }
-        
+
+        if (doc["rpmUpdateRate"].is<int>()) {
+            uint32_t newRate = doc["rpmUpdateRate"].as<int>();
+            if (newRate >= 20 && newRate <= 1000) {
+                motorSettings.rpmUpdateRate = newRate;
+                changed = true;
+            }
+        }
+
+        if (doc["maxFrequency"].is<int>()) {
+            uint32_t newMaxFreq = doc["maxFrequency"].as<int>();
+            if (newMaxFreq >= 1000 && newMaxFreq <= 500000) {
+                motorSettings.maxFrequency = newMaxFreq;
+                changed = true;
+            }
+        }
+
+        if (doc["polePairs"].is<int>()) {
+            uint8_t newPolePairs = doc["polePairs"].as<int>();
+            if (newPolePairs >= 1 && newPolePairs <= 12) {
+                motorSettings.polePairs = newPolePairs;
+                changed = true;
+            }
+        }
+
+        if (doc["ledBrightness"].is<int>()) {
+            uint8_t newBrightness = doc["ledBrightness"].as<int>();
+            if (newBrightness <= 255) {
+                motorSettings.ledBrightness = newBrightness;
+                setLEDBrightness(newBrightness);
+                changed = true;
+            }
+        }
+
+        if (doc["wifiSSID"].is<String>()) {
+            String newSSID = doc["wifiSSID"].as<String>();
+            if (newSSID.length() > 0 && newSSID.length() <= 32) {
+                motorSettings.wifiSSID = newSSID;
+                changed = true;
+            }
+        }
+
+        if (doc["wifiPassword"].is<String>()) {
+            String newPassword = doc["wifiPassword"].as<String>();
+            if (newPassword.length() >= 8 && newPassword.length() <= 64) {
+                motorSettings.wifiPassword = newPassword;
+                changed = true;
+            }
+        }
+
         JsonDocument response;
         response["success"] = true;
         response["message"] = changed ? "Configuration updated" : "No valid changes";
@@ -869,7 +926,12 @@ void setupWebServer() {
         response["dutyStepSize"] = motorSettings.dutyStepSize;
         response["freqStepSize"] = motorSettings.freqStepSize;
         response["language"] = motorSettings.language;
-        
+        response["rpmUpdateRate"] = motorSettings.rpmUpdateRate;
+        response["maxFrequency"] = motorSettings.maxFrequency;
+        response["polePairs"] = motorSettings.polePairs;
+        response["ledBrightness"] = motorSettings.ledBrightness;
+        response["wifiSSID"] = motorSettings.wifiSSID;
+
         String responseStr;
         serializeJson(response, responseStr);
         server.send(200, "application/json", responseStr);
@@ -1198,6 +1260,7 @@ void saveSettings() {
     preferences.putUChar("ledBright", motorSettings.ledBrightness);
     preferences.putString("wifiSSID", motorSettings.wifiSSID);
     preferences.putString("wifiPass", motorSettings.wifiPassword);
+    preferences.putUInt("rpmUpdate", motorSettings.rpmUpdateRate);
 
     Serial.println("✅ Settings saved to EEPROM");
 }
@@ -1216,10 +1279,11 @@ void loadSettings() {
     motorSettings.ledBrightness = preferences.getUChar("ledBright", DEFAULT_LED_BRIGHTNESS);
     motorSettings.wifiSSID = preferences.getString("wifiSSID", "");
     motorSettings.wifiPassword = preferences.getString("wifiPass", "");
+    motorSettings.rpmUpdateRate = preferences.getUInt("rpmUpdate", DEFAULT_RPM_UPDATE_RATE);
 
-    Serial.printf("✅ Settings loaded: Freq=%d, Duty=%.1f, Poles=%d, Language=%s, LED Brightness=%d\n",
+    Serial.printf("✅ Settings loaded: Freq=%d, Duty=%.1f, Poles=%d, Language=%s, LED Brightness=%d, RPM Update=%dms\n",
                   motorSettings.frequency, motorSettings.duty, motorSettings.polePairs,
-                  motorSettings.language.c_str(), motorSettings.ledBrightness);
+                  motorSettings.language.c_str(), motorSettings.ledBrightness, motorSettings.rpmUpdateRate);
 
     // 顯示 WiFi 設定狀態（不顯示密碼）
     if (motorSettings.wifiSSID.length() > 0) {
@@ -1257,6 +1321,7 @@ String getSystemStatus() {
     doc["bleDeviceName"] = motorSettings.bleDeviceName;
     doc["firmwareVersion"] = FIRMWARE_VERSION;  // Add firmware version
     doc["ledBrightness"] = motorSettings.ledBrightness;  // Add LED brightness
+    doc["rpmUpdateRate"] = motorSettings.rpmUpdateRate;  // RPM 圖表更新率
 
     String output;
     serializeJson(doc, output);

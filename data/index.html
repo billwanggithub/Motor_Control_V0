@@ -560,7 +560,15 @@
                 <option value="zh-CN">🇨🇳 简体中文</option>
             </select>
         </div>
-          
+
+        <!-- Navigation Bar -->
+        <div class="navigation-bar">
+            <div class="nav-links">
+                <a href="/index.html" class="nav-link active" data-i18n="dashboard">Dashboard</a>
+                <a href="/settings.html" class="nav-link" data-i18n="settings">Settings</a>
+            </div>
+        </div>
+
         <div class="container">
             <div class="header">
                 <div class="header-content">
@@ -638,17 +646,7 @@
                     </button>
                 </div>
             </div>
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; margin-top: 8px;">
-                <label style="display: flex; align-items: center; gap: 5px; font-size: 14px;">
-                    <span style="color: #333; font-weight: 500;">Update Rate</span>
-                    <select id="rpmUpdateFrequencySelect" style="padding: 4px 8px; font-size: 13px; border-radius: 5px; border: 1px solid #ccc; background: white; cursor: pointer;">
-                        <option value="20">50 Hz (20ms)</option>
-                        <option value="33">30 Hz (33ms)</option>
-                        <option value="50">20 Hz (50ms)</option>
-                        <option value="100" selected>10 Hz (100ms)</option>
-                        <option value="200">5 Hz (200ms)</option>
-                    </select>
-                </label>
+            <div style="display: flex; justify-content: flex-end; align-items: center; margin-bottom: 20px; margin-top: 8px;">
                 <label style="display: flex; align-items: center; gap: 5px; font-size: 14px;">
                     <span style="color: #333; font-weight: 500;">Max Points</span>
                     <input type="number" id="rpmMaxPointsInput" min="10" max="1000" value="100" step="10" style="width: 70px; padding: 4px 6px; font-size: 13px; border-radius: 5px; border: 1px solid #ccc;">
@@ -783,50 +781,7 @@
             </div>
         </div>
     </div>
-    
-    <!-- Configuration Panel -->
-    <div class="control-panel" style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; margin-top: 30px;">
-        <h3 class="panel-title" style="color: white; border-color: #3498db;" data-i18n="configuration">System Configuration</h3>
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
-            <div class="control-group">
-                <label class="control-label" style="color: white;" data-i18n="web-title">Web Page Title:</label>
-                <input type="text" id="configTitle" class="input-field" maxlength="50" placeholder="ESP32 Motor Control" style="margin-bottom: 10px;">
-                
-                <label class="control-label" style="color: white;" data-i18n="web-subtitle">Web Page Subtitle:</label>
-                <input type="text" id="configSubtitle" class="input-field" maxlength="50" placeholder="PWM & RPM Monitor" style="margin-bottom: 10px;">
-                
-                <label class="control-label" style="color: white;" data-i18n="ble-device-name">BLE Device Name:</label>
-                <input type="text" id="configBleDeviceName" class="input-field" maxlength="30" placeholder="ESP32-Motor-Control" style="margin-bottom: 10px;">
 
-                <label class="control-label" style="color: white;" data-i18n="led-brightness">RGB LED Brightness:</label>
-                <div style="display: flex; align-items: center; gap: 10px;">
-                    <input type="range" id="ledBrightnessSlider" min="0" max="255" value="25"
-                           style="flex: 1; cursor: pointer;" oninput="updateLEDBrightnessDisplay()">
-                    <span id="ledBrightnessValue" style="background: rgba(255,255,255,0.2); padding: 5px 15px; border-radius: 8px; min-width: 70px; text-align: center; font-weight: bold;">25/255</span>
-                </div>
-                <button onclick="setLEDBrightness()" class="preset-btn" style="background: #9b59b6; border: none; color: white; padding: 8px; margin-top: 5px; border-radius: 8px; cursor: pointer; font-weight: bold; width: 100%;" data-i18n="set-led-brightness">
-                    💡 Set LED Brightness
-                </button>
-            </div>
-            <div class="control-group">
-                <div style="display: flex; flex-direction: column; gap: 10px; height: 100%; justify-content: center;">
-                    <button onclick="loadConfiguration()" class="preset-btn" style="background: #2ecc71; border: none; color: white; padding: 12px; border-radius: 8px; cursor: pointer; font-weight: bold;" data-i18n="load-configuration">
-                        📥 Load Config
-                    </button>
-                    <button onclick="saveConfiguration()" class="preset-btn" style="background: #e74c3c; border: none; color: white; padding: 12px; border-radius: 8px; cursor: pointer; font-weight: bold;" data-i18n="save-to-eeprom">
-                        💾 Save Config
-                    </button>
-                    <button onclick="applyConfiguration()" class="preset-btn" style="background: #f39c12; border: none; color: white; padding: 12px; border-radius: 8px; cursor: pointer; font-weight: bold;" data-i18n="apply-configuration">
-                        ✅ Apply Changes
-                    </button>
-                </div>
-            </div>
-        </div>
-        <div style="margin-top: 15px; padding: 10px; background: rgba(255,255,255,0.1); border-radius: 8px; font-size: 0.9em;">
-            <strong>Note:</strong> BLE device name changes require a system restart to take effect. Use "Apply Changes" first, then "Save Config" to persist settings.
-        </div>
-    </div>
-    
     <div class="toast" id="toast"></div>
     
     <script>
@@ -878,9 +833,6 @@
             statusHeap: document.getElementById('statusHeap'),
             pageTitle: document.getElementById('pageTitle'),
             pageSubtitle: document.getElementById('pageSubtitle'),
-            configTitle: document.getElementById('configTitle'),
-            configSubtitle: document.getElementById('configSubtitle'),
-            configBleDeviceName: document.getElementById('configBleDeviceName'),
             toast: document.getElementById('toast'),
             languageSelect: document.getElementById('languageSelect'),
             statusVersion: document.getElementById('statusVersion')
@@ -954,7 +906,11 @@
                 'led-brightness': 'RGB LED Brightness',
                 'set-led-brightness': 'Set LED Brightness',
                 'led-brightness-set': 'LED brightness set',
-                'error': 'Error'
+                'error': 'Error',
+
+                // Navigation
+                'dashboard': 'Dashboard',
+                'settings': 'Settings'
             },
             'zh-CN': {
                 // Language selector
@@ -1022,7 +978,11 @@
                 'led-brightness': 'RGB LED 亮度',
                 'set-led-brightness': '设置 LED 亮度',
                 'led-brightness-set': 'LED 亮度已设置',
-                'error': '错误'
+                'error': '错误',
+
+                // Navigation
+                'dashboard': '主控制台',
+                'settings': '系统设置'
             }
         };
         
@@ -1087,34 +1047,61 @@
             displayMode = localStorage.getItem('displayMode') || 'rpm';
             elements.rpmLabel.textContent = displayMode === 'rpm' ? 'RPM' : 'INPUT HZ';
 
-            // Load RPM update frequency preference
-            const savedFrequency = localStorage.getItem('rpmUpdateFrequency');
-            if (savedFrequency !== null) {
-                rpmUpdateFrequency = parseInt(savedFrequency);
-                const frequencySelect = document.getElementById('rpmUpdateFrequencySelect');
-                if (frequencySelect) {
-                    frequencySelect.value = savedFrequency;
-                }
-            }
-            
-            // Load language preference
+            // Load language preference and RPM update rate from backend
             fetch('/api/config')
                 .then(response => response.json())
                 .then(data => {
                     const savedLang = data.language || localStorage.getItem('language') || 'en';
                     elements.languageSelect.value = savedLang;
                     applyLanguage(savedLang);
+
+                    // Load RPM update rate from backend
+                    if (data.rpmUpdateRate !== undefined) {
+                        rpmUpdateFrequency = data.rpmUpdateRate;
+                        console.log('RPM update rate loaded from backend:', rpmUpdateFrequency, 'ms');
+                    }
                 })
                 .catch(error => {
-                    console.error('Error loading language:', error);
+                    console.error('Error loading config:', error);
                     const savedLang = localStorage.getItem('language') || 'en';
                     elements.languageSelect.value = savedLang;
                     applyLanguage(savedLang);
                 });
             
             // Cross-page synchronization
-            // Listen for duty and frequency changes from other pages
+            // Listen for settings updates from settings page
             window.addEventListener('storage', function(e) {
+                if (e.key === 'settingsUpdated' && e.newValue !== null) {
+                    // Settings were updated in settings page, reload config
+                    fetch('/api/config')
+                        .then(response => response.json())
+                        .then(data => {
+                            if (data.rpmUpdateRate !== undefined) {
+                                rpmUpdateFrequency = data.rpmUpdateRate;
+                                console.log('RPM update rate reloaded:', rpmUpdateFrequency, 'ms');
+
+                                // Restart RPM data fetching if active
+                                if (rpmChartUpdateInterval) {
+                                    stopRpmDataFetching();
+                                    setTimeout(() => {
+                                        if (rpmRefreshEnabled) {
+                                            startRpmDataFetching(false);
+                                        }
+                                    }, 100);
+                                }
+                            }
+
+                            // Update page title and subtitle if changed
+                            if (data.title) {
+                                document.getElementById('pageTitle').textContent = data.title;
+                            }
+                            if (data.subtitle) {
+                                document.getElementById('pageSubtitle').textContent = data.subtitle;
+                            }
+                        })
+                        .catch(error => console.error('Error reloading config:', error));
+                }
+
                 if (e.key === 'currentDuty' && e.newValue !== null) {
                     const duty = parseFloat(e.newValue);
                     if (!isNaN(duty)) {
@@ -1303,30 +1290,6 @@
             
             rpmResetBtn.addEventListener('click', function() {
                 resetRpmData();
-            });
-
-            // RPM update frequency selector
-            const rpmUpdateFrequencySelect = document.getElementById('rpmUpdateFrequencySelect');
-            rpmUpdateFrequencySelect.addEventListener('change', function() {
-                const newFrequency = parseInt(this.value);
-                rpmUpdateFrequency = newFrequency;
-
-                // Save to localStorage
-                localStorage.setItem('rpmUpdateFrequency', newFrequency.toString());
-
-                // If currently fetching data, restart with new frequency
-                if (rpmChartUpdateInterval) {
-                    stopRpmDataFetching();
-                    // Small delay to ensure clean restart
-                    setTimeout(() => {
-                        rpmRefreshEnabled = true;
-                        startRpmDataFetching(false); // Don't clear data, just change frequency
-                    }, 50);
-                }
-
-                // Show toast with frequency info
-                const hz = (1000 / newFrequency).toFixed(1);
-                showToast(`Update rate changed to ${hz} Hz (${newFrequency}ms)`, 'success');
             });
         }
         
@@ -1759,16 +1722,6 @@
                 // Update firmware version
                 elements.statusVersion.textContent = data.firmwareVersion || '---';
 
-                // Update LED brightness slider
-                if (data.ledBrightness !== undefined) {
-                    const slider = document.getElementById('ledBrightnessSlider');
-                    const display = document.getElementById('ledBrightnessValue');
-                    if (slider && display) {
-                        slider.value = data.ledBrightness;
-                        display.textContent = `${data.ledBrightness}/255`;
-                    }
-                }
-
             } catch (error) {
                 console.error('Error fetching status:', error);
             }
@@ -1794,42 +1747,6 @@
             }
         }
 
-        // Update LED brightness display value
-        function updateLEDBrightnessDisplay() {
-            const slider = document.getElementById('ledBrightnessSlider');
-            const display = document.getElementById('ledBrightnessValue');
-            if (slider && display) {
-                display.textContent = `${slider.value}/255`;
-            }
-        }
-
-        // Set LED brightness via API
-        async function setLEDBrightness() {
-            try {
-                const slider = document.getElementById('ledBrightnessSlider');
-                const brightness = parseInt(slider.value);
-
-                const response = await fetch('/api/led-brightness', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/x-www-form-urlencoded',
-                    },
-                    body: `brightness=${brightness}`
-                });
-
-                const data = await response.json();
-
-                if (data.success) {
-                    showToast(`💡 ${t('led-brightness-set') || 'LED brightness set'}: ${brightness}/255`, 'success');
-                } else {
-                    showToast(`❌ ${t('error') || 'Error'}: ${data.message}`, 'error');
-                }
-            } catch (error) {
-                console.error('Error setting LED brightness:', error);
-                showToast(`❌ ${t('error') || 'Error'}: ${error.message}`, 'error');
-            }
-        }
-        
         // Save settings to EEPROM
         async function saveSettings() {
             try {
@@ -1903,91 +1820,7 @@
                 elements.toast.classList.remove('show');
             }, 3000);
         }
-        
-        // Configuration functions
-        function loadConfiguration() {
-            fetch('/api/config')
-                .then(response => response.json())
-                .then(data => {
-                    elements.configTitle.value = data.title || 'ESP32 Motor Control';
-                    elements.configSubtitle.value = data.subtitle || 'PWM & RPM Monitor';
-                    elements.configBleDeviceName.value = data.bleDeviceName || 'ESP32-Motor-Control';
-                    showToast('Configuration loaded successfully!', 'success');
-                })
-                .catch(error => {
-                    console.error('Error loading configuration:', error);
-                    showToast('Failed to load configuration!', 'error');
-                });
-        }
-        
-        function saveConfiguration() {
-            const config = {
-                title: elements.configTitle.value.trim(),
-                subtitle: elements.configSubtitle.value.trim(),
-                bleDeviceName: elements.configBleDeviceName.value.trim()
-            };
-            
-            if (!config.title || !config.subtitle || !config.bleDeviceName) {
-                showToast('All fields are required!', 'error');
-                return;
-            }
-            
-            fetch('/api/config', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify(config)
-            })
-            .then(response => response.json())
-            .then(data => {
-                showToast('Configuration saved successfully!', 'success');
-                // Auto-save to EEPROM
-                return fetch('/api/save', { method: 'POST' });
-            })
-            .then(() => {
-                showToast('Configuration persisted to EEPROM!', 'success');
-            })
-            .catch(error => {
-                console.error('Error saving configuration:', error);
-                showToast('Failed to save configuration!', 'error');
-            });
-        }
-        
-        function applyConfiguration() {
-            const config = {
-                title: elements.configTitle.value.trim(),
-                subtitle: elements.configSubtitle.value.trim(),
-                bleDeviceName: elements.configBleDeviceName.value.trim()
-            };
-            
-            if (!config.title || !config.subtitle || !config.bleDeviceName) {
-                showToast('All fields are required!', 'error');
-                return;
-            }
-            
-            fetch('/api/config', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify(config)
-            })
-            .then(response => response.json())
-            .then(data => {
-                // Update the page title and subtitle immediately
-                elements.pageTitle.textContent = config.title;
-                elements.pageSubtitle.textContent = config.subtitle;
-                document.title = config.title + ' Dashboard';
-                
-                showToast('Configuration applied! Use "Save Config" to persist.', 'success');
-            })
-            .catch(error => {
-                console.error('Error applying configuration:', error);
-                showToast('Failed to apply configuration!', 'error');
-            });
-        }
-        
+
         // Start the update loop
         function startUpdateLoop() {
             // Initial updates

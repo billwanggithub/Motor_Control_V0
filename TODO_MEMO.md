@@ -8,8 +8,6 @@
 
 [] Add bootloader and OTA from BLE APP
 
-[] It is possible to implement USB CDC+ "Custom HID" with 64 bytes report
-
 [X] add default power on pwm duty ,frequency and poles to setting and load after power on. 
 
 [X] try to connect to wifi and start web server if the setting of wifi ssid and password is not empty and set
@@ -23,6 +21,7 @@
 [X] PWM頻率或占空比改變時,在目前的PWM cycle不要變duty or frequcny, 在下一個PWM cycle時, 再一起改變 duty and frequency.也就是說,不管改變的是 duty or frequency, duty 和 frequency 要一起在下一個PWM cycle再一起改變.這樣才能避免glitch and不連續現象. -- SOLVED by MCPWM peripheral
 
 [] when changing PWM duty and frequency from inputbox, only change the output duty and frequency after press enter
+[] Add HID class to implement a composite USB device of CDC+ custom HID. The custom HID can read/write 64 byte data report. I will add Out report parser and encode IN report in the future.
 
 ---
 
